@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Deep warm espresso app surfaces (Dark) -->
+    <color name="screen_background">#120D09</color>
+    <color name="screen_card">#1E1712</color>
+    <color name="screen_card_border">#2F251D</color>
+    <color name="screen_pill_bg">#282019</color>
+    <color name="screen_text">#FAF6F0</color>
+    <color name="screen_muted_text">#9B8E82</color>
+    <color name="brand_soft">#2E1E12</color>
+
+    <!-- Keyboard surfaces (Dark) -->
+    <color name="kb_background">#181513</color>
+    <color name="kb_toolbar">#181513</color>
+    <color name="kb_key">#383533</color>
+    <color name="kb_key_pressed">#4D4946</color>
+    <color name="kb_key_special">#292624</color>
+    <color name="kb_key_shadow">#0E0C0B</color>
+    <color name="kb_key_text">#FAF6F0</color>
+    <color name="kb_muted_text">#8E857C</color>
+    <color name="kb_chip_disabled">#2D2926</color>
+</resources>

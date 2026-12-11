@@ -1,0 +1,922 @@
+package com.example.quicktype
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputMethodManager
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * Custom AI keyboard styled after the Design/ screenshots:
+ *  - Rounded top container supporting Light & Dark modes
+ *  - Top header with prompt/status text, circular orange Mic button, and AI bar toggle
+ *  - Clean orange-accented AI rewrite strip (Polish | Formal | Friendly | Shorter | Fix typos | Undo)
+ *  - Optional dedicated Number Row (1–0)
+ *  - Three keycap styles: Default, Mechanical (orange-rimmed), Backlit (orange underglow)
+ *  - Inline AI Response preview card with Retry & orange Insert button (Design/09.jpg)
+ *  - Interactive Voice Input overlay with organic orange orb + stop square (Design/04 & 16.jpg)
+ */
+class QuickTypeKeyboardService : InputMethodService() {
+
+    private enum class Shift { OFF, ON, LOCKED }
+
+    /** A piece of text at an absolute position [start, start + text.length) in one field. */
+    private data class Span(val field: String, val start: Int, val text: String) {
+        val end get() = start + text.length
+    }
+
+    /** Pending rewrite shown in the inline AI Response card before the user taps Insert. */
+    private data class PendingRewrite(
+        val style: RewriteStyle,
+        val source: Span,
+        val rewritten: String,
+    )
+
+    private val main = Handler(Looper.getMainLooper())
+
+    private lateinit var rootView: LinearLayout
+    private lateinit var keysContainer: KeyTouchLayout
+    private lateinit var toolbarScroll: View
+    private lateinit var toolbar: LinearLayout
+    private lateinit var status: TextView
+    private lateinit var btnHeaderMic: ImageView
+    private lateinit var btnHeaderToggle: ImageView
+    private lateinit var btnGlobe: ImageView
+    private lateinit var btnFooterMic: ImageView
+
+    // Inline AI Response overlay (Design/09.jpg)
+    private lateinit var aiPanel: View
+    private lateinit var aiHeader: TextView
+    private lateinit var aiClose: ImageView
+    private lateinit var aiBox: View
+    private lateinit var aiText: TextView
+    private lateinit var aiRetryBtn: View
+    private lateinit var aiRetryIcon: ImageView
+    private lateinit var aiRetryText: TextView
+    private lateinit var aiInsertBtn: View
+    private var pendingRewrite: PendingRewrite? = null
+
+    // Voice Input overlay (Design/04 & 16.jpg)
+    private lateinit var voicePanel: View
+    private lateinit var voiceHeader: TextView
+    private lateinit var voiceCancel: ImageView
+    private lateinit var voiceOrb: VoiceOrbView
+    private lateinit var voiceStatus: TextView
+    private lateinit var voicePartial: TextView
+
+    private var palette: AppPalette = ThemePalette.Light
+    private var keyStyle: KeyStyle = KeyStyle.DEFAULT
+    private var showNumberRow = false
+    private var toolbarExpanded = true
+
+    private var shift = Shift.OFF
+    private val letterKeys = mutableListOf<Pair<TextView, Char>>()
+    private var shiftKeyView: ImageView? = null
+    private var lastShiftTap = 0L
+    private var symbols = false
+    private var isPasswordField = false
+    private var busy = false
+
+    /** Absolute selection in the current field, kept up to date by onUpdateSelection. */
+    private var selStart = -1
+    private var selEnd = -1
+
+    /** For Undo: what was there before, and where the rewritten text now sits. */
+    private var lastOriginal: String? = null
+    private var lastResult: Span? = null
+
+    private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+    private val hideVoiceLater = Runnable { if (!listening) hideVoicePanel() }
+
+    private lateinit var sounds: KeySounds
+    private var soundStyle = KeySound.CLASSIC
+    private var soundVolume = 0.6f
+    private var hapticEnabled = true
+    private var hapticIntensity = 70
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun onCreate() {
+        super.onCreate()
+        sounds = KeySounds(this)
+    }
+
+    override fun onCreateInputView(): View {
+        val root = layoutInflater.inflate(R.layout.keyboard_view, null)
+        rootView = root.findViewById(R.id.keyboard_root)
+        keysContainer = root.findViewById(R.id.keys)
+        keysContainer.listener = object : KeyTouchLayout.Listener {
+            override fun onKeyDown(key: View, action: KeyAction) {
+                performKeyHaptic(key)
+                if (action.repeats) startRepeat(action.onCommit) else click(action.kind)
+            }
+            override fun onKeyUp(key: View, action: KeyAction, commit: Boolean) {
+                if (action.repeats) stopRepeat() else if (commit) action.onCommit()
+            }
+        }
+        toolbarScroll = root.findViewById(R.id.toolbar_scroll)
+        toolbar = root.findViewById(R.id.toolbar)
+        status = root.findViewById(R.id.status)
+        btnHeaderMic = root.findViewById(R.id.btn_header_mic)
+        btnHeaderToggle = root.findViewById(R.id.btn_header_toggle)
+        btnGlobe = root.findViewById(R.id.btn_globe)
+        btnFooterMic = root.findViewById(R.id.btn_footer_mic)
+
+        aiPanel = root.findViewById(R.id.ai_response_panel)
+        aiHeader = root.findViewById(R.id.ai_response_header)
+        aiClose = root.findViewById(R.id.btn_ai_close)
+        aiBox = root.findViewById(R.id.ai_response_box)
+        aiText = root.findViewById(R.id.ai_response_text)
+        aiRetryBtn = root.findViewById(R.id.btn_ai_retry)
+        aiRetryIcon = root.findViewById(R.id.ic_ai_retry)
+        aiRetryText = root.findViewById(R.id.tv_ai_retry)
+        aiInsertBtn = root.findViewById(R.id.btn_ai_insert)
+
+        voicePanel = root.findViewById(R.id.voice_panel)
+        voiceHeader = root.findViewById(R.id.voice_header)
+        voiceCancel = root.findViewById(R.id.voice_cancel)
+        voiceOrb = root.findViewById(R.id.voice_orb)
+        voiceStatus = root.findViewById(R.id.voice_status)
+        voicePartial = root.findViewById(R.id.voice_partial)
+
+        btnHeaderMic.setOnClickListener { startVoice() }
+        btnFooterMic.setOnClickListener { startVoice() }
+        btnHeaderToggle.setOnClickListener { toggleToolbar() }
+        btnGlobe.setOnClickListener { switchKeyboard() }
+
+        aiClose.setOnClickListener { dismissAiPanel() }
+        aiRetryBtn.setOnClickListener { retryPendingRewrite() }
+        aiInsertBtn.setOnClickListener { insertPendingRewrite() }
+
+        voiceCancel.setOnClickListener { cancelVoice() }
+        voiceOrb.setOnClickListener { finishVoice() }
+
+        refreshSettingsAndTheme()
+        return root
+    }
+
+    override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        isPasswordField = isPassword(info)
+        selStart = info.initialSelStart
+        selEnd = info.initialSelEnd
+        if (lastResult?.field != fieldKey()) {
+            lastOriginal = null
+            lastResult = null
+        }
+        dismissAiPanel()
+        symbols = false
+        shift = Shift.OFF
+        updateAutoShift()
+        refreshSettingsAndTheme()
+        updateToolbarEnabled()
+        setStatus(if (isPasswordField) "AI is off in password fields" else "Type here…")
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        if (::keysContainer.isInitialized) keysContainer.cancelAll()
+        stopRepeat()
+        cancelVoice()
+        dismissAiPanel()
+        super.onFinishInputView(finishingInput)
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int,
+        newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        selStart = newSelStart
+        selEnd = newSelEnd
+        // Asking the app for caps mode is a blocking call; while typing fast, selection
+        // updates arrive in bursts, so only check once the burst has been handled.
+        main.removeCallbacks(autoShiftCheck)
+        main.post(autoShiftCheck)
+    }
+
+    private val autoShiftCheck = Runnable { updateAutoShift() }
+
+    override fun onDestroy() {
+        stopRepeat()
+        recognizer?.destroy()
+        recognizer = null
+        sounds.release()
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- theming & setup
+
+    private fun refreshSettingsAndTheme() {
+        palette = ThemePalette.resolve(this)
+        keyStyle = Prefs.keyStyle(this)
+        showNumberRow = Prefs.showNumberRow(this)
+        soundStyle = Prefs.keySound(this)
+        soundVolume = Prefs.keySoundVolume(this) / 100f
+        hapticEnabled = Prefs.hapticEnabled(this)
+        hapticIntensity = Prefs.hapticIntensity(this)
+        sounds.prepare(soundStyle)
+
+        if (!::rootView.isInitialized) return
+        val p = palette
+
+        rootView.background = ThemePalette.topRounded(this, p.kbBg, radiusDp = 18f)
+        status.setTextColor(p.kbMutedText)
+
+        btnHeaderMic.background = ThemePalette.orangeCircle(p)
+        btnHeaderMic.setColorFilter(p.onBrand)
+
+        btnHeaderToggle.background = ThemePalette.orangeCircle(p)
+        btnHeaderToggle.setColorFilter(p.onBrand)
+        btnHeaderToggle.rotation = if (toolbarExpanded) 0f else 180f
+
+        btnGlobe.setColorFilter(p.kbKeyText)
+        btnFooterMic.setColorFilter(p.kbKeyText)
+
+        // Style inline AI Response card (Design/09.jpg)
+        aiPanel.setBackgroundColor(p.kbBg)
+        aiHeader.setTextColor(p.kbMutedText)
+        aiClose.background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
+        aiClose.setColorFilter(p.kbMutedText)
+        aiBox.background = ThemePalette.roundedCard(
+            this,
+            fill = if (p.isDark) p.cardBg else p.screenBg,
+            stroke = p.brandBorder,
+            radiusDp = 16f,
+            strokeDp = 1.4f,
+        )
+        aiText.setTextColor(p.textPrimary)
+        aiRetryBtn.background = ThemePalette.roundedCard(this, fill = p.pillBg, radiusDp = 20f)
+        aiRetryIcon.setColorFilter(p.textMuted)
+        aiRetryText.setTextColor(p.textMuted)
+        aiInsertBtn.background = ThemePalette.orangeGradient(this, p, radiusDp = 20f)
+
+        // Style Voice Input overlay (Design/04 & 16.jpg)
+        voicePanel.setBackgroundColor(p.kbBg)
+        voiceHeader.setTextColor(p.kbMutedText)
+        voiceCancel.background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
+        voiceCancel.setColorFilter(p.kbMutedText)
+        voiceStatus.setTextColor(p.textPrimary)
+        voicePartial.setTextColor(p.kbMutedText)
+
+        buildToolbar()
+        buildKeys()
+    }
+
+    private fun toggleToolbar() {
+        toolbarExpanded = !toolbarExpanded
+        toolbarScroll.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
+        btnHeaderToggle.animate().rotation(if (toolbarExpanded) 0f else 180f).setDuration(160).start()
+    }
+
+    private fun switchKeyboard() {
+        val switched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            switchToNextInputMethod(false)
+        } else {
+            @Suppress("DEPRECATION")
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            @Suppress("DEPRECATION")
+            imm.switchToNextInputMethod(window.window?.attributes?.token, false)
+        }
+        if (!switched) {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        }
+    }
+
+    // ---------------------------------------------------------------- views
+
+    private fun buildToolbar() {
+        toolbar.removeAllViews()
+        val p = palette
+        val styles = RewriteStyle.values()
+        styles.forEachIndexed { idx, style ->
+            toolbar.addView(makeToolbarItem(style.label) { rewrite(style) })
+            if (idx < styles.lastIndex) toolbar.addView(toolbarDivider(p))
+        }
+        toolbar.addView(toolbarDivider(p))
+        toolbar.addView(makeToolbarItem("↶ Undo") { undo() })
+    }
+
+    private fun toolbarDivider(p: AppPalette): View = View(this).apply {
+        setBackgroundColor(p.divider)
+        layoutParams = LinearLayout.LayoutParams(dp(1), dp(16)).apply {
+            setMargins(dp(2), 0, dp(2), 0)
+        }
+    }
+
+    private fun makeToolbarItem(label: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(palette.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = ThemePalette.roundedCard(
+                this@QuickTypeKeyboardService,
+                fill = android.graphics.Color.TRANSPARENT,
+                radiusDp = 12f,
+            )
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                performKeyHaptic(it)
+                onClick()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(2), 0, dp(2), 0) }
+        }
+
+    private fun updateToolbarEnabled() {
+        if (!::toolbar.isInitialized) return
+        val enabled = !isPasswordField && !busy
+        for (i in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(i)
+            child.isEnabled = enabled
+            child.alpha = if (enabled) 1f else 0.4f
+        }
+    }
+
+    private fun buildKeys() {
+        if (!::keysContainer.isInitialized) return
+        keysContainer.removeAllViews()
+        letterKeys.clear()
+        shiftKeyView = null
+
+        val keyH = if (showNumberRow) dp(42) else dp(46)
+
+        // Optional dedicated Number Row (Design/03.jpg)
+        if (showNumberRow && !symbols) {
+            val numRow = newRow()
+            "1234567890".forEach { c -> numRow.addView(charKey(c, keyH)) }
+            keysContainer.addView(numRow)
+        }
+
+        val rows = if (symbols) {
+            listOf("1234567890", "@#$%&-+()/", "*\"':;!?")
+        } else {
+            listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+        }
+
+        // Rows 1 and 2
+        for (r in 0..1) {
+            val row = newRow()
+            if (r == 1 && !symbols) row.setPadding(dp(16), 0, dp(16), 0)
+            rows[r].forEach { c -> row.addView(charKey(c, keyH)) }
+            keysContainer.addView(row)
+        }
+
+        // Row 3: shift + chars + backspace
+        val row3 = newRow()
+        if (symbols) {
+            row3.addView(spacer(1.5f, keyH))
+        } else {
+            val shiftBtn = makeIconKey(
+                iconRes = if (shift == Shift.OFF) R.drawable.ic_shift else R.drawable.ic_shift_filled,
+                weight = 1.5f,
+                heightPx = keyH,
+                special = true,
+                tint = if (shift == Shift.OFF) palette.kbKeyText else palette.brandStart,
+            ) { onShiftTap() }
+            shiftKeyView = shiftBtn
+            row3.addView(shiftBtn)
+        }
+        rows[2].forEach { c -> row3.addView(charKey(c, keyH)) }
+        row3.addView(makeRepeatIconKey(R.drawable.ic_backspace, 1.5f, keyH) {
+            click(KeyKind.DELETE)
+            backspace()
+        })
+        keysContainer.addView(row3)
+
+        // Row 4: 123/ABC, comma, space ("quicktype" in orange), period, orange Enter
+        val row4 = newRow()
+        row4.addView(makeTextKey(if (symbols) "ABC" else "123", 1.5f, keyH, special = true) {
+            symbols = !symbols
+            buildKeys()
+        })
+        row4.addView(makeTextKey(",", 1f, keyH) { commit(",") })
+        row4.addView(makeTextKey("quicktype", 4.2f, keyH, sound = KeyKind.SPACE) { commit(" ") }.apply {
+            setTextColor(palette.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        row4.addView(makeTextKey(".", 1f, keyH) { commit(".") })
+        row4.addView(makeIconKey(
+            iconRes = R.drawable.ic_enter,
+            weight = 1.8f,
+            heightPx = keyH,
+            special = true,
+            tint = palette.onBrand,
+            sound = KeyKind.RETURN,
+        ) { enter() }.apply {
+            background = ThemePalette.orangeGradient(this@QuickTypeKeyboardService, palette, radiusDp = 8f)
+        })
+        keysContainer.addView(row4)
+    }
+
+    private fun charKey(c: Char, heightPx: Int): View {
+        val key = makeTextKey(charLabel(c), 1f, heightPx) {
+            commit(charLabel(c))
+            if (shift == Shift.ON) setShift(Shift.OFF)
+        }
+        if (c.isLetter()) letterKeys += key to c
+        return key
+    }
+
+    private fun charLabel(c: Char): String =
+        if (shift != Shift.OFF && c.isLetter()) c.uppercaseChar().toString() else c.toString()
+
+    private fun newRow() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    private fun keyLayoutParams(weight: Float, heightPx: Int) =
+        LinearLayout.LayoutParams(0, heightPx, weight).apply {
+            setMargins(dp(3), dp(4), dp(3), dp(4))
+        }
+
+    private fun spacer(weight: Float, heightPx: Int): View = View(this).apply {
+        layoutParams = keyLayoutParams(weight, heightPx)
+    }
+
+    private fun makeTextKey(
+        label: String, weight: Float, heightPx: Int,
+        special: Boolean = false, sound: KeyKind = KeyKind.STANDARD, onClick: () -> Unit,
+    ): TextView = TextView(this).apply {
+        text = label
+        gravity = Gravity.CENTER
+        setTextColor(palette.kbKeyText)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (label.length > 1) 14f else 20f)
+        background = ThemePalette.keyDrawable(this@QuickTypeKeyboardService, palette, keyStyle, special)
+        isClickable = true
+        isSoundEffectsEnabled = false
+        layoutParams = keyLayoutParams(weight, heightPx)
+        KeyTouchLayout.setAction(this, KeyAction(sound, onCommit = onClick))
+        setOnClickListener { // accessibility (TalkBack) only; touches go through KeyTouchLayout
+            performKeyHaptic(it)
+            click(sound)
+            onClick()
+        }
+    }
+
+    private fun makeIconKey(
+        iconRes: Int, weight: Float, heightPx: Int,
+        special: Boolean = true, tint: Int = palette.kbKeyText,
+        sound: KeyKind = KeyKind.STANDARD, onClick: () -> Unit,
+    ): ImageView = ImageView(this).apply {
+        setImageResource(iconRes)
+        setColorFilter(tint)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val pad = dp(11)
+        setPadding(pad, pad, pad, pad)
+        background = ThemePalette.keyDrawable(this@QuickTypeKeyboardService, palette, keyStyle, special)
+        isClickable = true
+        isSoundEffectsEnabled = false
+        layoutParams = keyLayoutParams(weight, heightPx)
+        KeyTouchLayout.setAction(this, KeyAction(sound, onCommit = onClick))
+        setOnClickListener { // accessibility (TalkBack) only; touches go through KeyTouchLayout
+            performKeyHaptic(it)
+            click(sound)
+            onClick()
+        }
+    }
+
+    // Hold-to-repeat key (backspace)
+    private var repeatAction: Runnable? = null
+
+    /** Backspace: KeyTouchLayout fires it on press and repeats it while held. */
+    private fun makeRepeatIconKey(iconRes: Int, weight: Float, heightPx: Int, action: () -> Unit): ImageView =
+        ImageView(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(palette.kbKeyText)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = dp(11)
+            setPadding(pad, pad, pad, pad)
+            background = ThemePalette.keyDrawable(this@QuickTypeKeyboardService, palette, keyStyle, special = true)
+            isClickable = true
+            isSoundEffectsEnabled = false
+            layoutParams = keyLayoutParams(weight, heightPx)
+            KeyTouchLayout.setAction(this, KeyAction(KeyKind.DELETE, repeats = true, onCommit = action))
+            setOnClickListener { action() } // accessibility only
+        }
+
+    private fun startRepeat(action: () -> Unit) {
+        stopRepeat()
+        action()
+        val r = object : Runnable {
+            override fun run() {
+                action()
+                main.postDelayed(this, REPEAT_INTERVAL_MS)
+            }
+        }
+        repeatAction = r
+        main.postDelayed(r, REPEAT_DELAY_MS)
+    }
+
+    private fun click(kind: KeyKind) = sounds.play(soundStyle, kind, soundVolume)
+
+    private fun performKeyHaptic(view: View) {
+        if (!hapticEnabled || hapticIntensity <= 0) return
+        val vibrator = this.vibrator
+        if (vibrator != null && hasVibrator) {
+            val amplitude = ((hapticIntensity / 100f) * 200f).toInt().coerceIn(20, 255)
+            val duration = (8L + (hapticIntensity / 100f * 14f).toLong()).coerceIn(8L, 22L)
+            runCatching {
+                vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude))
+            }.onFailure {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+        } else {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+    }
+
+    // Looked up once - this runs on every key press.
+    private val vibrator: Vibrator? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+    private val hasVibrator by lazy { vibrator?.hasVibrator() == true }
+
+    private fun stopRepeat() {
+        repeatAction?.let { main.removeCallbacks(it) }
+        repeatAction = null
+    }
+
+    // ---------------------------------------------------------------- shift
+
+    private fun onShiftTap() {
+        val now = SystemClock.uptimeMillis()
+        val doubleTap = now - lastShiftTap < DOUBLE_TAP_MS
+        val next = when {
+            shift == Shift.LOCKED -> Shift.OFF
+            doubleTap -> Shift.LOCKED
+            shift == Shift.ON -> Shift.OFF
+            else -> Shift.ON
+        }
+        lastShiftTap = if (next == Shift.LOCKED || shift == Shift.LOCKED) 0L else now
+        setShift(next)
+    }
+
+    private fun setShift(value: Shift) {
+        if (shift == value) return
+        shift = value
+        shiftKeyView?.let { v ->
+            if (shift == Shift.OFF) {
+                v.setImageResource(R.drawable.ic_shift)
+                v.setColorFilter(palette.kbKeyText)
+            } else {
+                v.setImageResource(R.drawable.ic_shift_filled)
+                v.setColorFilter(palette.brandStart)
+            }
+        }
+        letterKeys.forEach { (view, c) -> view.text = charLabel(c) }
+    }
+
+    private fun updateAutoShift() {
+        if (shift == Shift.LOCKED || selStart != selEnd) return
+        val info = currentInputEditorInfo ?: return
+        val ic = currentInputConnection ?: return
+        if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return
+        val caps = ic.getCursorCapsMode(info.inputType) != 0
+        setShift(if (caps) Shift.ON else Shift.OFF)
+    }
+
+    // ---------------------------------------------------------------- typing
+
+    private fun commit(text: String) {
+        currentInputConnection?.commitText(text, 1)
+    }
+
+    private fun backspace() {
+        val ic = currentInputConnection ?: return
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingText(1, 0)
+    }
+
+    private fun enter() {
+        val ic = currentInputConnection ?: return
+        val info = currentInputEditorInfo
+        val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
+        val noEnterAction = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+        if (!noEnterAction && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            ic.performEditorAction(action)
+        } else {
+            ic.commitText("\n", 1)
+        }
+    }
+
+    // ---------------------------------------------------------------- AI & inline response card
+
+    private fun rewrite(style: RewriteStyle) {
+        if (busy) return
+        if (isPasswordField) return setStatus("AI is off in password fields")
+
+        val provider = Prefs.provider(this)
+        val apiKey = Prefs.apiKey(this, provider)
+        if (apiKey.isBlank()) return setStatus("Add your API key in the QuickType app first")
+
+        val source = selectedSpan() ?: wholeFieldSpan()
+            ?: return setStatus("Couldn't read the text in this field")
+        if (source.text.isBlank()) return setStatus("Type something first")
+
+        setBusy(true)
+        setStatus("Rewriting…")
+        val model = Prefs.model(this, provider)
+        val role = Prefs.role(this)
+
+        Thread {
+            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, source.text) }
+            main.post {
+                setBusy(false)
+                result.onSuccess { out ->
+                    when {
+                        out.isBlank() -> setStatus("The AI returned nothing")
+                        source.field != fieldKey() -> setStatus("You left the text field - rewrite discarded")
+                        else -> showAiResponsePanel(PendingRewrite(style, source, out))
+                    }
+                }.onFailure { e ->
+                    setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+        }.start()
+    }
+
+    private fun showAiResponsePanel(pending: PendingRewrite) {
+        pendingRewrite = pending
+        aiHeader.text = "AI RESPONSE · ${pending.style.label.replace("✨ ", "").uppercase()}"
+        aiText.text = pending.rewritten
+        aiPanel.visibility = View.VISIBLE
+        setStatus("Review & tap Insert")
+    }
+
+    private fun dismissAiPanel() {
+        pendingRewrite = null
+        if (::aiPanel.isInitialized) aiPanel.visibility = View.GONE
+    }
+
+    private fun retryPendingRewrite() {
+        val style = pendingRewrite?.style ?: return
+        dismissAiPanel()
+        rewrite(style)
+    }
+
+    private fun insertPendingRewrite() {
+        val pending = pendingRewrite ?: return dismissAiPanel()
+        if (pending.source.field != fieldKey()) {
+            dismissAiPanel()
+            return setStatus("You left the text field - rewrite discarded")
+        }
+        val at = locate(pending.source)
+        if (at == null) {
+            dismissAiPanel()
+            return setStatus("Text changed while rewriting - try again")
+        }
+        replaceRange(at, at + pending.source.text.length, pending.rewritten)
+        lastOriginal = pending.source.text
+        lastResult = Span(pending.source.field, at, pending.rewritten)
+        Prefs.recordRewrite(this, pending.style.label, pending.source.text, pending.rewritten)
+        dismissAiPanel()
+        setStatus("Inserted - tap Undo to restore")
+    }
+
+    private fun undo() {
+        val original = lastOriginal
+        val result = lastResult
+        if (original == null || result == null) return setStatus("Nothing to undo")
+        if (result.field != fieldKey()) return setStatus("Nothing to undo in this field")
+        val at = locate(result) ?: return setStatus("Couldn't find the rewritten text to undo")
+        replaceRange(at, at + result.text.length, original)
+        lastOriginal = null
+        lastResult = null
+        setStatus("Restored")
+    }
+
+    private fun selectedSpan(): Span? {
+        refreshSelection()
+        if (selStart < 0 || selStart == selEnd) return null
+        val ic = currentInputConnection ?: return null
+        val text = ic.getSelectedText(0)?.toString() ?: return null
+        if (text.isEmpty()) return null
+        return Span(fieldKey(), minOf(selStart, selEnd), text)
+    }
+
+    private fun wholeFieldSpan(): Span? {
+        val ic = currentInputConnection ?: return null
+        if (selStart < 0) return null
+        val before = ic.getTextBeforeCursor(MAX_CHARS, 0)?.toString() ?: return null
+        val selected = ic.getSelectedText(0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(MAX_CHARS, 0)?.toString().orEmpty()
+        return Span(fieldKey(), minOf(selStart, selEnd) - before.length, before + selected + after)
+    }
+
+    private fun locate(span: Span): Int? {
+        refreshSelection()
+        if (readRange(span.start, span.end) == span.text) return span.start
+        val window = wholeFieldSpan() ?: return null
+        val first = window.text.indexOf(span.text)
+        if (first < 0 || window.text.indexOf(span.text, first + 1) >= 0) return null
+        return window.start + first
+    }
+
+    private fun readRange(start: Int, end: Int): String? {
+        val ic = currentInputConnection ?: return null
+        if (start < 0 || selStart < 0) return null
+        val curStart = minOf(selStart, selEnd)
+        val curEnd = maxOf(selStart, selEnd)
+        val before = ic.getTextBeforeCursor(maxOf(0, curStart - start), 0)?.toString() ?: return null
+        val selected = if (curStart == curEnd) "" else ic.getSelectedText(0)?.toString() ?: return null
+        val after = ic.getTextAfterCursor(maxOf(0, end - curEnd), 0)?.toString() ?: return null
+        val window = before + selected + after
+        val windowStart = curStart - before.length
+        val s = start - windowStart
+        val e = end - windowStart
+        if (s < 0 || e > window.length || s > e) return null
+        return window.substring(s, e)
+    }
+
+    private fun replaceRange(start: Int, end: Int, text: String) {
+        val ic = currentInputConnection ?: return
+        ic.beginBatchEdit()
+        ic.setSelection(start, end)
+        ic.commitText(text, 1)
+        ic.endBatchEdit()
+    }
+
+    private fun refreshSelection() {
+        val ic = currentInputConnection ?: return
+        val et = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return
+        if (et.selectionStart < 0) return
+        selStart = et.startOffset + et.selectionStart
+        selEnd = et.startOffset + et.selectionEnd
+    }
+
+    private fun fieldKey(): String {
+        val info = currentInputEditorInfo ?: return ""
+        return "${info.packageName}:${info.fieldId}:${info.fieldName}"
+    }
+
+    private fun setBusy(value: Boolean) {
+        busy = value
+        updateToolbarEnabled()
+    }
+
+    private fun setStatus(text: String) {
+        if (::status.isInitialized) status.text = text.ifBlank { "Type here…" }
+    }
+
+    // ---------------------------------------------------------------- voice
+
+    private fun startVoice() {
+        if (listening) return finishVoice()
+        dismissAiPanel()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return setStatus("Allow the microphone in the QuickType app first")
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            return setStatus("No speech recognition on this phone")
+        }
+        val sr = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it }
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                voiceStatus.text = "Listening…"
+                voicePartial.text = "Tap to stop recording"
+            }
+            override fun onBeginningOfSpeech() {
+                voiceStatus.text = "Listening…"
+            }
+            override fun onRmsChanged(rmsdB: Float) = voiceOrb.setRms(rmsdB)
+            override fun onPartialResults(partialResults: Bundle?) {
+                val heard = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                if (!heard.isNullOrBlank()) voicePartial.text = heard
+            }
+            override fun onEndOfSpeech() = showProcessing()
+            override fun onResults(results: Bundle?) {
+                val heard = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                if (!heard.isNullOrBlank()) {
+                    // Add a leading space if dictation lands right after a word ("thanks!hello" -> "thanks! hello")
+                    val before = currentInputConnection?.getTextBeforeCursor(1, 0)
+                    val gap = if (!before.isNullOrEmpty() && !before[0].isWhitespace()) " " else ""
+                    commit("$gap$heard ")
+                    Prefs.recordMicSession(this@QuickTypeKeyboardService, heard)
+                }
+                hideVoicePanel()
+            }
+            override fun onError(error: Int) {
+                listening = false
+                voiceOrb.processing = true
+                voiceStatus.text = voiceError(error)
+                main.postDelayed(hideVoiceLater, 1400)
+            }
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        showVoicePanel()
+        sr.startListening(intent)
+    }
+
+    private fun finishVoice() {
+        if (!listening) return hideVoicePanel()
+        recognizer?.stopListening()
+        showProcessing()
+    }
+
+    private fun cancelVoice() {
+        if (listening) recognizer?.cancel()
+        hideVoicePanel()
+    }
+
+    private fun showVoicePanel() {
+        listening = true
+        main.removeCallbacks(hideVoiceLater)
+        voiceStatus.text = "Listening…"
+        voicePartial.text = "Tap to stop recording"
+        voicePanel.visibility = View.VISIBLE
+        voiceOrb.start()
+        setStatus("Voice input active")
+    }
+
+    private fun showProcessing() {
+        voiceOrb.processing = true
+        voiceStatus.text = "Processing…"
+    }
+
+    private fun hideVoicePanel() {
+        listening = false
+        if (!::voicePanel.isInitialized) return
+        voiceOrb.stop()
+        voicePanel.visibility = View.GONE
+        setStatus(if (isPasswordField) "AI is off in password fields" else "Type here…")
+    }
+
+    private fun voiceError(code: Int) = when (code) {
+        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that"
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "No connection for voice typing"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow the microphone in the QuickType app"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice typing is busy - try again"
+        else -> "Voice typing failed (code $code)"
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun isPassword(info: EditorInfo): Boolean {
+        val cls = info.inputType and InputType.TYPE_MASK_CLASS
+        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+        return (cls == InputType.TYPE_CLASS_TEXT && variation in setOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        )) || (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val MAX_CHARS = 10_000
+        const val REPEAT_DELAY_MS = 400L
+        const val REPEAT_INTERVAL_MS = 50L
+        const val DOUBLE_TAP_MS = 300L
+    }
+}
