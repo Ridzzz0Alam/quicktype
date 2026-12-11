@@ -8,22 +8,22 @@
     <color name="brand_border">#FF944D</color>
     <color name="on_brand">#FFFFFF</color>
 
-    <!-- Warm ivory app surfaces (Light) -->
-    <color name="screen_background">#FAF6F0</color>
+    <!-- Warm off-white / soft cream app surfaces (Light) -->
+    <color name="screen_background">#F5F0E6</color>
     <color name="screen_card">#FFFFFF</color>
-    <color name="screen_card_border">#EDE4D9</color>
-    <color name="screen_pill_bg">#F2ECE4</color>
+    <color name="screen_card_border">#E5DBCE</color>
+    <color name="screen_pill_bg">#ECE4D8</color>
     <color name="screen_text">#1C1815</color>
     <color name="screen_muted_text">#8A8075</color>
 
-    <!-- Keyboard surfaces (Light) -->
-    <color name="kb_background">#E8E8EC</color>
-    <color name="kb_toolbar">#E8E8EC</color>
+    <!-- Warm light-cream keyboard surfaces (Light) -->
+    <color name="kb_background">#EBE6DF</color>
+    <color name="kb_toolbar">#EBE6DF</color>
     <color name="kb_key">#FFFFFF</color>
-    <color name="kb_key_pressed">#DCDCE2</color>
-    <color name="kb_key_special">#D4D5DC</color>
-    <color name="kb_key_shadow">#C5C6CE</color>
+    <color name="kb_key_pressed">#E1DAD0</color>
+    <color name="kb_key_special">#DDD6CC</color>
+    <color name="kb_key_shadow">#C8C0B6</color>
     <color name="kb_key_text">#1C1815</color>
-    <color name="kb_muted_text">#8E8A84</color>
-    <color name="kb_chip_disabled">#C7C8CE</color>
+    <color name="kb_muted_text">#8A8177</color>
+    <color name="kb_chip_disabled">#C7C0B7</color>
 </resources>

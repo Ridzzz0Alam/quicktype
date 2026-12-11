@@ -43,6 +43,9 @@ object Prefs {
     private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
     private const val KEY_DOUBLE_SPACE = "double_space_period"
     private const val KEY_CLIP_ENABLED = "clipboard_history_enabled"
+    private const val KEY_AUTOCORRECT = "autocorrect"
+    private const val KEY_SUGGESTIONS = "word_suggestions"
+    private const val KEY_LEARNED = "learned_words"
     private const val KEY_CLIP_ITEMS = "clipboard_history"
     private const val KEY_RECENT_EMOJI = "recent_emoji"
     private const val MAX_CLIPS = 25
@@ -116,6 +119,29 @@ object Prefs {
 
     fun setDoubleSpacePeriod(ctx: Context, on: Boolean) =
         sp(ctx).edit().putBoolean(KEY_DOUBLE_SPACE, on).apply()
+
+    // ---- autocorrect & word suggestions
+
+    fun autocorrect(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_AUTOCORRECT, true)
+
+    fun setAutocorrect(ctx: Context, on: Boolean) =
+        sp(ctx).edit().putBoolean(KEY_AUTOCORRECT, on).apply()
+
+    fun wordSuggestions(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SUGGESTIONS, true)
+
+    fun setWordSuggestions(ctx: Context, on: Boolean) =
+        sp(ctx).edit().putBoolean(KEY_SUGGESTIONS, on).apply()
+
+    /** Words the user kept (undid a correction or tapped the typed word): never corrected. */
+    fun learnedWords(ctx: Context): Set<String> = sp(ctx).getStringSet(KEY_LEARNED, null).orEmpty()
+
+    fun addLearnedWord(ctx: Context, word: String) {
+        val updated = learnedWords(ctx).toMutableSet()
+        if (!updated.add(word.lowercase())) return
+        sp(ctx).edit().putStringSet(KEY_LEARNED, updated).apply()
+    }
+
+    fun clearLearnedWords(ctx: Context) = sp(ctx).edit().remove(KEY_LEARNED).apply()
 
     // ---- clipboard history (kept only on the phone)
 

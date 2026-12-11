@@ -13,11 +13,13 @@
         android:id="@+id/header_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="14dp"
+        android:paddingStart="10dp"
         android:paddingTop="2dp"
-        android:paddingEnd="12dp"
+        android:paddingEnd="6dp"
         android:paddingBottom="4dp">
 
         <TextView
@@ -101,6 +103,19 @@
             android:paddingEnd="8dp"
             android:paddingBottom="6dp" />
     </HorizontalScrollView>
+
+    <!-- Word suggestions: takes the AI strip's place while a word is being typed -->
+    <LinearLayout
+        android:id="@+id/suggestion_strip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone" />
 
     <!-- Layered body: Keys + Inline AI Response Card (Design/09) + Voice Input Overlay (Design/04, 16) -->
     <FrameLayout

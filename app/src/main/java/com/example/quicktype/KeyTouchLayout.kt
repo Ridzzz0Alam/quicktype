@@ -62,6 +62,7 @@ class KeyTouchLayout @JvmOverloads constructor(
 
     /** Colours for the accent strip; set by the keyboard when the theme changes. */
     var popupFill = Color.DKGRAY
+    var popupStroke = Color.argb(90, 255, 255, 255)
     var popupText = Color.WHITE
     var popupSelectedFill = Color.rgb(0xFF, 0x7A, 0x1A)
     var popupSelectedText = Color.WHITE
@@ -87,6 +88,9 @@ class KeyTouchLayout @JvmOverloads constructor(
     private val popupRect = RectF()
     private var popupCellW = 0f
     private val popupPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val popupStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
     private val popupTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT
@@ -257,12 +261,15 @@ class KeyTouchLayout @JvmOverloads constructor(
         super.dispatchDraw(canvas)
         if (popupKey == null || popupItems.isEmpty()) return
         val d = resources.displayMetrics.density
-        popupPaint.color = Color.argb(70, 0, 0, 0)
+        popupPaint.color = Color.argb(90, 0, 0, 0)
         canvas.drawRoundRect(
-            popupRect.left, popupRect.top + 2 * d, popupRect.right, popupRect.bottom + 3 * d, 10 * d, 10 * d, popupPaint,
+            popupRect.left, popupRect.top + 2 * d, popupRect.right, popupRect.bottom + 4 * d, 10 * d, 10 * d, popupPaint,
         )
         popupPaint.color = popupFill
         canvas.drawRoundRect(popupRect, 10 * d, 10 * d, popupPaint)
+        popupStrokePaint.color = popupStroke
+        popupStrokePaint.strokeWidth = 1.2f * d
+        canvas.drawRoundRect(popupRect, 10 * d, 10 * d, popupStrokePaint)
         popupTextPaint.textSize = 22f * resources.displayMetrics.scaledDensity
         val baseline = popupRect.centerY() - (popupTextPaint.descent() + popupTextPaint.ascent()) / 2f
         popupItems.forEachIndexed { i, item ->

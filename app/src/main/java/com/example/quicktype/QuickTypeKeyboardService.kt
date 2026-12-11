@@ -108,6 +108,31 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var lastKeyWasSpace = false
     private val promptBuffer = StringBuilder()
 
+    // Autocorrect & word suggestions (all offline, see WordEngine)
+    private var words: WordEngine? = null
+    private lateinit var suggestionStrip: LinearLayout
+    private var stripHeight = 0
+    /** The word being typed right before the cursor. */
+    private val currentWord = StringBuilder()
+    /** Where the cursor will be once the app has applied our edits; -1 = unknown. */
+    private var expectedCursor = -1
+    private var lastSyncedCursor = -1
+    private var fieldAllowsWords = false
+    private var noLearning = false
+    private var autocorrectOn = true
+    private var suggestionsOn = true
+    private class Correction(val original: String, val corrected: String, val separator: String)
+    /** Set right after autocorrect, so backspace can undo it. */
+    private var lastCorrection: Correction? = null
+    /** The word just ended by [previousSeparator], so backspace can go back into it. */
+    private var previousWord: String? = null
+    private var previousSeparator: String? = null
+    /** A suggestion was picked and added a space after the word. */
+    private var autoSpace = false
+    private var lastAnalysis: WordEngine.Result? = null
+    private val suggestGen = java.util.concurrent.atomic.AtomicInteger()
+    private val suggestExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     // Voice Input overlay (Design/04 & 16.jpg)
     private lateinit var voicePanel: View
     private lateinit var voiceHeader: TextView
@@ -152,6 +177,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         sounds = KeySounds(this)
+        words = WordEngine(this)
         clipboard?.addPrimaryClipChangedListener(clipListener)
     }
 
@@ -173,6 +199,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
         toolbarScroll = root.findViewById(R.id.toolbar_scroll)
         toolbar = root.findViewById(R.id.toolbar)
+        suggestionStrip = root.findViewById(R.id.suggestion_strip)
         status = root.findViewById(R.id.status)
         btnHeaderMic = root.findViewById(R.id.btn_header_mic)
         btnHeaderToggle = root.findViewById(R.id.btn_header_toggle)
@@ -221,9 +248,14 @@ class QuickTypeKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         isPasswordField = isPassword(info)
+        fieldAllowsWords = allowsWordFeatures(info)
+        noLearning = (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
         pickingLanguage = false
         selStart = info.initialSelStart
         selEnd = info.initialSelEnd
+        resetWordTracking()
+        expectedCursor = if (selStart >= 0 && selStart == selEnd) selEnd else -1
+        lastSyncedCursor = expectedCursor
         if (lastResult?.field != fieldKey()) {
             lastOriginal = null
             lastResult = null
@@ -241,6 +273,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         if (::keysContainer.isInitialized) keysContainer.cancelAll()
+        resetWordTracking()
         exitPromptMode(clear = true)
         stopRepeat()
         cancelVoice()
@@ -259,14 +292,18 @@ class QuickTypeKeyboardService : InputMethodService() {
         selEnd = newSelEnd
         // Asking the app for caps mode is a blocking call; while typing fast, selection
         // updates arrive in bursts, so only check once the burst has been handled.
-        main.removeCallbacks(autoShiftCheck)
-        main.post(autoShiftCheck)
+        main.removeCallbacks(selectionCheck)
+        main.post(selectionCheck)
     }
 
-    private val autoShiftCheck = Runnable { updateAutoShift() }
+    private val selectionCheck = Runnable {
+        updateAutoShift()
+        checkWordSync()
+    }
 
     override fun onDestroy() {
         clipboard?.removePrimaryClipChangedListener(clipListener)
+        suggestExecutor.shutdownNow()
         mediaPanel?.release()
         stopRepeat()
         recognizer?.destroy()
@@ -286,6 +323,9 @@ class QuickTypeKeyboardService : InputMethodService() {
         hapticEnabled = Prefs.hapticEnabled(this)
         hapticIntensity = Prefs.hapticIntensity(this)
         sounds.prepare(soundStyle)
+        autocorrectOn = Prefs.autocorrect(this)
+        suggestionsOn = Prefs.wordSuggestions(this)
+        words?.setLearned(Prefs.learnedWords(this))
 
         if (!::rootView.isInitialized) return
         val p = palette
@@ -297,6 +337,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnHeaderMic.setColorFilter(p.onBrand)
 
         keysContainer.popupFill = p.kbKey
+        keysContainer.popupStroke = if (p.isDark) p.brandBorder else p.cardBorder
         keysContainer.popupText = p.kbKeyText
         keysContainer.popupSelectedFill = p.brandStart
         keysContainer.popupSelectedText = p.onBrand
@@ -307,8 +348,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnPromptClose.setColorFilter(p.kbMutedText)
         if (promptMode) showPromptBar()
 
-        btnHeaderToggle.background = ThemePalette.orangeCircle(p)
-        btnHeaderToggle.setColorFilter(p.onBrand)
+        btnHeaderToggle.background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
+        btnHeaderToggle.setColorFilter(p.kbMutedText)
         btnHeaderToggle.rotation = if (toolbarExpanded) 0f else 180f
 
 
@@ -340,11 +381,17 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         buildToolbar()
         buildKeys()
+        toolbarScroll.post {
+            if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) {
+                stripHeight = toolbarScroll.height
+            }
+        }
     }
 
     private fun toggleToolbar() {
         toolbarExpanded = !toolbarExpanded
-        toolbarScroll.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
+        val stripShown = ::suggestionStrip.isInitialized && suggestionStrip.visibility == View.VISIBLE
+        toolbarScroll.visibility = if (toolbarExpanded && !stripShown) View.VISIBLE else View.GONE
         btnHeaderToggle.animate().rotation(if (toolbarExpanded) 0f else 180f).setDuration(160).start()
     }
 
@@ -409,9 +456,10 @@ class QuickTypeKeyboardService : InputMethodService() {
             setTextColor(palette.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background = ThemePalette.roundedCard(
+            background = ThemePalette.selectableRounded(
                 this@QuickTypeKeyboardService,
                 fill = android.graphics.Color.TRANSPARENT,
+                pressedFill = palette.kbKeyPressed,
                 radiusDp = 12f,
             )
             setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -724,6 +772,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     /** Space; a second space right after a word turns into ". " when the setting is on. */
     private fun typeSpace() {
         val again = lastKeyWasSpace
+        val afterPick = autoSpace
         if (again && Prefs.doubleSpacePeriod(this)) {
             if (promptMode) {
                 val n = promptBuffer.length
@@ -736,14 +785,22 @@ class QuickTypeKeyboardService : InputMethodService() {
                 val ic = currentInputConnection
                 val before = ic?.getTextBeforeCursor(2, 0)
                 if (ic != null && before != null && before.length == 2 && before[1] == ' ' && endsSentence(before[0])) {
+                    resetWordTracking()
                     ic.beginBatchEdit()
                     ic.deleteSurroundingText(1, 0)
                     ic.commitText(". ", 1)
                     ic.endBatchEdit()
+                    noteEdit(1)
                     lastKeyWasSpace = false
                     return
                 }
             }
+        }
+        if (afterPick) {
+            // The picked suggestion already added this space.
+            autoSpace = false
+            lastKeyWasSpace = true
+            return
         }
         commit(" ")
         lastKeyWasSpace = true
@@ -754,36 +811,316 @@ class QuickTypeKeyboardService : InputMethodService() {
     /** Slide on the space bar: move the cursor [steps] characters (negative = left). */
     private fun moveCursor(steps: Int) {
         lastKeyWasSpace = false
+        resetWordTracking()
         if (promptMode) return
+        expectedCursor = -1
         val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
         repeat(Math.abs(steps)) { sendDownUpKeyEvents(code) }
     }
 
+    /** Types [text], keeping track of the word being typed for autocorrect and suggestions. */
     private fun commit(text: String) {
         lastKeyWasSpace = false
+        val hadAutoSpace = autoSpace
+        autoSpace = false
+        lastCorrection = null
+        if (text.length == 1 && isWordChar(text[0])) {
+            previousWord = null
+            rawCommit(text)
+            currentWord.append(text)
+            refreshSuggestions()
+            return
+        }
+        if (text.length == 1 && text[0] in WORD_SEPARATORS) {
+            // "word |" (space added by a picked suggestion) + "," -> "word,"
+            if (hadAutoSpace && text[0] != ' ' && removeAutoSpace()) {
+                resetWordTracking()
+                rawCommit(text)
+                return
+            }
+            finishWord(text)
+            return
+        }
+        resetWordTracking()
+        rawCommit(text)
+    }
+
+    /** Puts [text] into the field (or the prompt bar) as it is. */
+    private fun rawCommit(text: String) {
         if (promptMode) {
             promptBuffer.append(text)
             showPromptBar()
             return
         }
-        currentInputConnection?.commitText(text, 1)
+        val ic = currentInputConnection ?: return
+        if (selStart != selEnd) expectedCursor = -1 else noteEdit(text.length)
+        ic.commitText(text, 1)
     }
 
     private fun backspace() {
         lastKeyWasSpace = false
+        autoSpace = false
+        val undo = lastCorrection
+        lastCorrection = null
+        val resume = previousWord
+        previousWord = null
+        // Backspace right after autocorrect puts back what was typed, and remembers that word.
+        if (undo != null && currentWord.isEmpty() &&
+            replaceBeforeCursor(undo.corrected + undo.separator, undo.original)
+        ) {
+            learnWord(undo.original)
+            currentWord.append(undo.original)
+            refreshSuggestions()
+            return
+        }
+        val deleted: String
         if (promptMode) {
-            if (promptBuffer.isNotEmpty()) promptBuffer.setLength(promptBuffer.length - lastCharLength(promptBuffer))
+            if (promptBuffer.isEmpty()) return showPromptBar()
+            val n = lastCharLength(promptBuffer)
+            deleted = promptBuffer.substring(promptBuffer.length - n)
+            promptBuffer.setLength(promptBuffer.length - n)
             showPromptBar()
+        } else {
+            val ic = currentInputConnection ?: return
+            if (selStart >= 0 && selStart != selEnd) {
+                resetWordTracking()
+                expectedCursor = -1
+                ic.commitText("", 1)
+                return
+            }
+            // Delete a whole character: emoji and flags are several code units long.
+            val before = ic.getTextBeforeCursor(16, 0)
+            val n = if (before.isNullOrEmpty()) 1 else lastCharLength(before)
+            deleted = before?.takeLast(n)?.toString().orEmpty()
+            ic.deleteSurroundingText(n, 0)
+            if (!before.isNullOrEmpty()) noteEdit(-n)
+        }
+        if (currentWord.isNotEmpty()) {
+            currentWord.setLength(maxOf(0, currentWord.length - deleted.length))
+            refreshSuggestions()
+        } else if (resume != null && deleted.isNotEmpty() && deleted == previousSeparator) {
+            currentWord.append(resume) // back at the end of the previous word
+            refreshSuggestions()
+        }
+    }
+
+    // ---------------------------------------------------------------- autocorrect & suggestions
+
+    private fun isWordChar(c: Char) = c.isLetterOrDigit() || (c == '\'' && currentWord.isNotEmpty())
+
+    private fun wordFeaturesActive() = (promptMode || fieldAllowsWords) && (autocorrectOn || suggestionsOn)
+
+    /** No autocorrect or suggestions in passwords, email addresses, web addresses and filters. */
+    private fun allowsWordFeatures(info: EditorInfo): Boolean {
+        if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+        if (isPassword(info)) return false
+        if (info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0) return false
+        return when (info.inputType and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_URI,
+            InputType.TYPE_TEXT_VARIATION_FILTER -> false
+            else -> true
+        }
+    }
+
+    /** A word just ended with [sep]: fix it if it's a typo, then type [sep]. */
+    private fun finishWord(sep: String) {
+        val typed = currentWord.toString()
+        val analysis = lastAnalysis?.takeIf { it.typed == typed }
+        resetWordTracking()
+        if (typed.isNotEmpty() && autocorrectOn && (promptMode || fieldAllowsWords)) {
+            val fix = (analysis ?: words?.analyze(typed, deep = false))?.autocorrect
+            if (fix != null && fix != typed && replaceBeforeCursor(typed, fix + sep)) {
+                lastCorrection = Correction(typed, fix, sep)
+                return
+            }
+        }
+        rawCommit(sep)
+        if (typed.isNotEmpty()) {
+            previousWord = typed
+            previousSeparator = sep
+        }
+    }
+
+    /**
+     * Replaces [old], right before the cursor, with [new]. Checks the text first, so nothing
+     * is changed if the field isn't what we think it is (the user moved the cursor, etc.).
+     */
+    private fun replaceBeforeCursor(old: String, new: String): Boolean {
+        if (promptMode) {
+            if (!promptBuffer.endsWith(old)) return false
+            promptBuffer.setLength(promptBuffer.length - old.length)
+            promptBuffer.append(new)
+            showPromptBar()
+            return true
+        }
+        val ic = currentInputConnection ?: return false
+        if (selStart != selEnd) return false
+        val before = ic.getTextBeforeCursor(old.length + 1, 0)?.toString() ?: return false
+        if (!before.endsWith(old)) return false
+        if (before.length > old.length && before[0].isLetterOrDigit()) return false // part of a longer word
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(old.length, 0)
+        ic.commitText(new, 1)
+        ic.endBatchEdit()
+        noteEdit(new.length - old.length)
+        return true
+    }
+
+    private fun removeAutoSpace(): Boolean {
+        if (promptMode) {
+            if (!promptBuffer.endsWith(" ")) return false
+            promptBuffer.setLength(promptBuffer.length - 1)
+            return true
+        }
+        val ic = currentInputConnection ?: return false
+        ic.deleteSurroundingText(1, 0)
+        noteEdit(-1)
+        return true
+    }
+
+    private fun noteEdit(delta: Int) {
+        if (expectedCursor >= 0) expectedCursor += delta
+    }
+
+    /**
+     * Runs after each burst of cursor updates. If the cursor isn't where our own typing put
+     * it (the user tapped elsewhere, the app cleared the box after sending...), forget the word.
+     */
+    private fun checkWordSync() {
+        if (promptMode) return
+        if (selStart != selEnd || selEnd < 0) {
+            resetWordTracking()
+            expectedCursor = -1
             return
         }
-        val ic = currentInputConnection ?: return
-        if (selStart >= 0 && selStart != selEnd) {
-            ic.commitText("", 1)
+        val pos = selEnd
+        val exp = expectedCursor
+        when {
+            exp < 0 -> {
+                expectedCursor = pos
+                lastSyncedCursor = pos
+            }
+            pos == exp -> lastSyncedCursor = pos
+            // Our last edits are still on their way to the app.
+            lastSyncedCursor >= 0 && pos in minOf(lastSyncedCursor, exp)..maxOf(lastSyncedCursor, exp) -> Unit
+            else -> {
+                resetWordTracking()
+                expectedCursor = pos
+                lastSyncedCursor = pos
+            }
+        }
+    }
+
+    private fun resetWordTracking() {
+        currentWord.setLength(0)
+        lastCorrection = null
+        previousWord = null
+        autoSpace = false
+        lastAnalysis = null
+        suggestGen.incrementAndGet()
+        hideSuggestions()
+    }
+
+    private fun learnWord(word: String) {
+        if (noLearning || isPasswordField || word.isBlank()) return
+        Prefs.addLearnedWord(this, word)
+        words?.setLearned(Prefs.learnedWords(this))
+    }
+
+    /** Works out suggestions for the current word on a background thread, then shows them. */
+    private fun refreshSuggestions() {
+        val typed = currentWord.toString()
+        val engine = words
+        val gen = suggestGen.incrementAndGet()
+        if (typed.isEmpty() || engine == null || !wordFeaturesActive()) {
+            hideSuggestions()
             return
         }
-        // Delete a whole character: emoji and flags are several code units long.
-        val before = ic.getTextBeforeCursor(16, 0)
-        ic.deleteSurroundingText(if (before.isNullOrEmpty()) 1 else lastCharLength(before), 0)
+        runCatching {
+            suggestExecutor.execute {
+                if (suggestGen.get() != gen) return@execute // already typed more
+                val result = engine.analyze(typed, deep = true)
+                main.post {
+                    if (suggestGen.get() != gen) return@post
+                    lastAnalysis = result
+                    if (suggestionsOn) showSuggestions(result)
+                }
+            }
+        }
+    }
+
+    private fun showSuggestions(r: WordEngine.Result) {
+        if (!::suggestionStrip.isInitialized) return
+        val strip = suggestionStrip
+        val p = palette
+        strip.removeAllViews()
+        fun slot(label: String, primary: Boolean, onClick: (() -> Unit)?) {
+            if (strip.childCount > 0) strip.addView(toolbarDivider(p))
+            strip.addView(TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(if (primary) p.brandStart else p.kbKeyText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                typeface = if (primary) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setPadding(dp(6), 0, dp(6), 0)
+                if (onClick != null) {
+                    background = ThemePalette.selectableRounded(
+                        this@QuickTypeKeyboardService,
+                        fill = if (primary) p.brandSoft else android.graphics.Color.TRANSPARENT,
+                        pressedFill = p.kbKeyPressed,
+                        radiusDp = 10f,
+                    )
+                    setOnClickListener {
+                        performKeyHaptic(it)
+                        click(KeyKind.STANDARD)
+                        onClick()
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    setMargins(dp(3), dp(1), dp(3), dp(1))
+                }
+            })
+        }
+        // The word as typed (in quotes when space will change it) | best | next
+        val typedLabel = if (r.autocorrect != null) "\u201C${r.typed}\u201D" else r.typed
+        slot(typedLabel, false) { pickSuggestion(r.typed, keepTyped = true) }
+        val others = r.suggestions.take(2)
+        others.forEachIndexed { i, w -> slot(w, i == 0 && w == r.autocorrect) { pickSuggestion(w, keepTyped = false) } }
+        repeat(2 - others.size) { slot("", false, null) }
+
+        if (strip.visibility != View.VISIBLE) {
+            if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) stripHeight = toolbarScroll.height
+            strip.layoutParams = strip.layoutParams.apply { height = if (stripHeight > 0) stripHeight else dp(38) }
+            strip.visibility = View.VISIBLE
+            toolbarScroll.visibility = View.GONE
+        }
+    }
+
+    private fun hideSuggestions() {
+        if (!::suggestionStrip.isInitialized || suggestionStrip.visibility != View.VISIBLE) return
+        suggestionStrip.visibility = View.GONE
+        suggestionStrip.removeAllViews()
+        toolbarScroll.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
+    }
+
+    /** A tapped suggestion replaces the word being typed and adds a space. */
+    private fun pickSuggestion(word: String, keepTyped: Boolean) {
+        val typed = currentWord.toString()
+        if (typed.isEmpty()) return
+        val wouldChange = lastAnalysis?.takeIf { it.typed == typed }?.autocorrect != null
+        resetWordTracking()
+        if (keepTyped) {
+            if (wouldChange || words?.isKnown(typed) == false) learnWord(typed)
+            rawCommit(" ")
+        } else if (!replaceBeforeCursor(typed, "$word ")) {
+            return
+        }
+        lastKeyWasSpace = true
+        autoSpace = true
     }
 
     /** Length (in UTF-16 units) of the last user-visible character of [text]. */
@@ -801,14 +1138,17 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun enter() {
         lastKeyWasSpace = false
+        resetWordTracking() // no autocorrect on Enter: it often sends the message straight away
         if (promptMode) return submitPrompt()
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
         val noEnterAction = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
         if (!noEnterAction && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            expectedCursor = -1
             ic.performEditorAction(action)
         } else {
+            noteEdit(1)
             ic.commitText("\n", 1)
         }
     }
@@ -933,6 +1273,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     /** Sends a saved sticker / GIF into the app, if the app accepts images here. */
     private fun sendSticker(file: java.io.File) {
         exitPromptMode()
+        resetWordTracking()
+        expectedCursor = -1
         val info = currentInputEditorInfo ?: return
         val accepted = info.contentMimeTypes.orEmpty()
         fun accepts(mime: String) = accepted.any { ClipDescription.compareMimeTypes(mime, it) }
@@ -975,6 +1317,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (isPasswordField) return setStatus("AI is off in password fields")
         if (busy) return
         dismissAiPanel()
+        hideMediaPanel()
         if (listening) cancelVoice()
         promptMode = true
         symbols = false
@@ -1180,6 +1523,8 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun replaceRange(start: Int, end: Int, text: String) {
         val ic = currentInputConnection ?: return
+        resetWordTracking()
+        expectedCursor = -1
         ic.beginBatchEdit()
         ic.setSelection(start, end)
         ic.commitText(text, 1)
@@ -1326,6 +1671,8 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private companion object {
         const val MAX_CHARS = 10_000
+        /** Characters that end a word (and trigger autocorrect). */
+        const val WORD_SEPARATORS = " .,?!;:)\""
         const val REPEAT_DELAY_MS = 400L
         const val REPEAT_INTERVAL_MS = 50L
         const val DOUBLE_TAP_MS = 300L

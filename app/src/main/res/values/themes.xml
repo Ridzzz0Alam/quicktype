@@ -11,6 +11,11 @@
         <item name="android:textColor">@color/screen_text</item>
     </style>
 
+    <style name="BottomSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/sheet_slide_in</item>
+        <item name="android:windowExitAnimation">@anim/sheet_slide_out</item>
+    </style>
+
     <style name="BottomSheetDialogTheme" parent="android:Theme.Material.Dialog">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
@@ -18,5 +23,6 @@
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:backgroundDimAmount">0.5</item>
         <item name="android:colorAccent">@color/brand_primary</item>
+        <item name="android:windowAnimationStyle">@style/BottomSheetAnimation</item>
     </style>
 </resources>

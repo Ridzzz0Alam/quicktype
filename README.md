@@ -42,9 +42,19 @@ Open the **QuickType** app and follow the steps on screen:
 | `.../AiClient.kt` | AI calls (Ollama Cloud / Anthropic) and the rewrite styles (`RewriteStyle`) - add your own buttons here |
 | `.../SettingsActivity.kt` | The app's home/setup screen and Keyboard Settings sheet |
 | `.../Prefs.kt` | Saved settings (provider, API keys, model, "about you", sounds, theme, stats) |
+| `.../WordEngine.kt` | Offline autocorrect and word suggestions |
+| `app/src/main/assets/dict_en.txt` | English word list for autocorrect (rebuild with `tools/build_dictionary.py`) |
 
 ## Notes
 
 - **Privacy:** text is only sent to the AI when you tap a toolbar button. AI buttons are disabled in password fields.
 - **API key on the phone** is fine for a personal, unpublished app. If you ever share it, move the API call to your own small server.
 - **Cost:** each tap is one API call to your chosen provider.
+- **Autocorrect and suggestions** run fully on the phone; typed words are never sent anywhere. Both can be
+  turned off in Keyboard Settings, and they stay off in password, email and web-address fields.
+
+## Credits
+
+- The English word list is built from [SCOWL](http://wordlist.aspell.net/) (Copyright 2000-2018 Kevin
+  Atkinson and others), used under its permissive license; the full notice is in
+  `app/src/main/assets/SCOWL-LICENSE.txt`.

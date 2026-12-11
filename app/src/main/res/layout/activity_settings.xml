@@ -58,13 +58,14 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:baselineAligned="false"
             android:orientation="horizontal">
 
             <!-- Stat Card 1: Prompts Used -->
             <LinearLayout
                 android:id="@+id/card_stat_prompts"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:clickable="true"
@@ -84,6 +85,8 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
+                    android:gravity="center_vertical"
+                    android:minHeight="38dp"
                     android:text="0"
                     android:textSize="28sp"
                     android:textStyle="bold" />
@@ -91,7 +94,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -115,7 +118,7 @@
             <LinearLayout
                 android:id="@+id/card_stat_rewrites"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:clickable="true"
@@ -135,6 +138,8 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
+                    android:gravity="center_vertical"
+                    android:minHeight="38dp"
                     android:text="0"
                     android:textSize="28sp"
                     android:textStyle="bold" />
@@ -142,7 +147,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -167,13 +172,14 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
+            android:baselineAligned="false"
             android:orientation="horizontal">
 
             <!-- Stat Card 3: Mic Sessions (opens Mic Sessions Sheet like Design/10) -->
             <LinearLayout
                 android:id="@+id/card_stat_mic"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:clickable="true"
@@ -193,6 +199,8 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
+                    android:gravity="center_vertical"
+                    android:minHeight="38dp"
                     android:text="0"
                     android:textSize="28sp"
                     android:textStyle="bold" />
@@ -200,7 +208,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -224,7 +232,7 @@
             <LinearLayout
                 android:id="@+id/card_keyboard_settings"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:clickable="true"
@@ -245,7 +253,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
                     android:ellipsize="end"
+                    android:gravity="center_vertical"
                     android:maxLines="1"
+                    android:minHeight="38dp"
                     android:text="Default"
                     android:textSize="22sp"
                     android:textStyle="bold" />
@@ -253,7 +263,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="6dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 

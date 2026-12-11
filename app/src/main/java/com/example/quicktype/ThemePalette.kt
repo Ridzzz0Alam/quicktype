@@ -53,22 +53,22 @@ object ThemePalette {
         brandSoft = Color.parseColor("#FFF0E4"),
         brandBorder = Color.parseColor("#FF9347"),
         onBrand = Color.WHITE,
-        screenBg = Color.parseColor("#FAF6F0"),
+        screenBg = Color.parseColor("#F5F0E6"),
         cardBg = Color.WHITE,
-        cardBorder = Color.parseColor("#EDE4D9"),
-        sheetBg = Color.parseColor("#FAF6F0"),
-        pillBg = Color.parseColor("#F1EAE1"),
-        inputBg = Color.parseColor("#F6F1EA"),
+        cardBorder = Color.parseColor("#E5DBCE"),
+        sheetBg = Color.parseColor("#F5F0E6"),
+        pillBg = Color.parseColor("#ECE4D8"),
+        inputBg = Color.parseColor("#FAF7F2"),
         textPrimary = Color.parseColor("#1C1815"),
         textMuted = Color.parseColor("#8A8075"),
-        divider = Color.parseColor("#E8E0D5"),
-        kbBg = Color.parseColor("#E6E6EA"),
+        divider = Color.parseColor("#E3D9CB"),
+        kbBg = Color.parseColor("#EBE6DF"),
         kbKey = Color.WHITE,
-        kbKeyPressed = Color.parseColor("#D9D9DF"),
-        kbKeySpecial = Color.parseColor("#D1D2D9"),
-        kbKeyShadow = Color.parseColor("#C2C3CC"),
+        kbKeyPressed = Color.parseColor("#E1DAD0"),
+        kbKeySpecial = Color.parseColor("#DDD6CC"),
+        kbKeyShadow = Color.parseColor("#C8C0B6"),
         kbKeyText = Color.parseColor("#1C1815"),
-        kbMutedText = Color.parseColor("#8B8680"),
+        kbMutedText = Color.parseColor("#8A8177"),
         kbMechStroke = Color.parseColor("#D89A68"),
         kbBacklitGlow = Color.parseColor("#CCFF7B1F"),
         kbBacklitGlowSoft = Color.parseColor("#4DFF8E2B"),
@@ -122,6 +122,22 @@ object ThemePalette {
             setColor(fill)
             if (stroke != null) setStroke(dp(ctx, strokeDp), stroke)
         }
+
+    fun selectableRounded(
+        ctx: Context,
+        fill: Int,
+        pressedFill: Int,
+        stroke: Int? = null,
+        radiusDp: Float = 12f,
+        strokeDp: Float = 1f,
+    ): StateListDrawable {
+        val normal = roundedCard(ctx, fill = fill, stroke = stroke, radiusDp = radiusDp, strokeDp = strokeDp)
+        val pressed = roundedCard(ctx, fill = pressedFill, stroke = stroke, radiusDp = radiusDp, strokeDp = strokeDp)
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(intArrayOf(), normal)
+        }
+    }
 
     fun topRounded(ctx: Context, fill: Int, radiusDp: Float = 24f): GradientDrawable =
         GradientDrawable().apply {

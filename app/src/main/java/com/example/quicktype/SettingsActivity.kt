@@ -2,7 +2,6 @@ package com.example.quicktype
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -17,13 +16,16 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.text.Editable
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -226,8 +228,9 @@ class SettingsActivity : Activity() {
         // Stat cards
         listOf(R.id.card_stat_prompts, R.id.card_stat_rewrites, R.id.card_stat_mic, R.id.card_keyboard_settings)
             .forEach { id ->
-                findViewById<View>(id).background =
-                    ThemePalette.roundedCard(this, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 18f)
+                findViewById<View>(id).background = ThemePalette.selectableRounded(
+                    this, fill = p.cardBg, pressedFill = p.pillBg, stroke = p.cardBorder, radiusDp = 18f,
+                )
             }
 
         listOf(R.id.ic_stat_prompts, R.id.ic_stat_rewrites, R.id.ic_stat_mic, R.id.ic_kb_settings).forEach { id ->
@@ -257,10 +260,7 @@ class SettingsActivity : Activity() {
         findViewById<View>(R.id.div_setup_1).setBackgroundColor(p.divider)
         findViewById<View>(R.id.div_setup_2).setBackgroundColor(p.divider)
 
-        val pillBg = ThemePalette.orangeGradient(this, p, radiusDp = 18f)
-        btnEnable.background = pillBg
-        btnSwitch.background = ThemePalette.orangeGradient(this, p, radiusDp = 18f)
-        btnMic.background = ThemePalette.orangeGradient(this, p, radiusDp = 18f)
+        refreshSetupPills()
 
         // Appearance segment
         themeSegment.background = ThemePalette.roundedCard(this, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 22f)
@@ -297,9 +297,32 @@ class SettingsActivity : Activity() {
         tvStatMic.text = Prefs.micSessionsCount(this).toString()
         tvKbStyleValue.text = Prefs.keyStyle(this).label
         updateHeaderPill()
+        refreshSetupPills()
+    }
 
+    private fun refreshSetupPills() {
+        val p = palette
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        val imeEnabled = imm.enabledInputMethodList.any { it.packageName == packageName }
+        val defaultIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+        val imeActive = defaultIme.startsWith("$packageName/")
         val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        btnMic.text = if (micGranted) "Allowed ✓" else "Allow"
+
+        fun stylePill(btn: TextView, done: Boolean, doneText: String, actionText: String) {
+            btn.text = if (done) doneText else actionText
+            if (done) {
+                btn.background = ThemePalette.selectableRounded(
+                    this, fill = p.brandSoft, pressedFill = p.pillBg, stroke = p.brandBorder, radiusDp = 18f,
+                )
+                btn.setTextColor(p.brandStart)
+            } else {
+                btn.background = ThemePalette.orangeGradient(this, p, radiusDp = 18f)
+                btn.setTextColor(p.onBrand)
+            }
+        }
+        stylePill(btnEnable, imeEnabled, "Enabled ✓", "Enable")
+        stylePill(btnSwitch, imeActive, "Active ✓", "Switch")
+        stylePill(btnMic, micGranted, "Allowed ✓", "Allow")
     }
 
     private fun updateHeaderPill() {
@@ -388,20 +411,133 @@ class SettingsActivity : Activity() {
                         Toast.makeText(this, "No models found", Toast.LENGTH_SHORT).show()
                         return@onSuccess
                     }
-                    val current = names.indexOf(model.text.toString().trim())
-                    AlertDialog.Builder(this)
-                        .setTitle("Ollama Cloud models")
-                        .setSingleChoiceItems(names.toTypedArray(), current) { dialog, which ->
-                            model.setText(names[which])
-                            dialog.dismiss()
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    showModelPickerSheet(names)
                 }.onFailure { e ->
                     Toast.makeText(this, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
+    }
+
+    private fun showModelPickerSheet(names: List<String>) {
+        val p = palette
+        val dialog = createBottomSheetDialog()
+        val current = model.text.toString().trim()
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(20), dp(12), dp(20), dp(20))
+        }
+        sheet.addView(dragHandle(p))
+        sheet.addView(TextView(this).apply {
+            text = "Ollama Cloud Models"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        })
+        sheet.addView(TextView(this).apply {
+            text = "${names.size} available models"
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(2); bottomMargin = dp(14) }
+        })
+
+        val searchBox = EditText(this).apply {
+            hint = "Filter models…"
+            isSingleLine = true
+            setTextColor(p.textPrimary)
+            setHintTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, stroke = p.cardBorder, radiusDp = 12f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        sheet.addView(searchBox)
+
+        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val listScroll = MaxHeightScrollView(this, (resources.displayMetrics.heightPixels * 0.52f).toInt()).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listContainer)
+        }
+        sheet.addView(listScroll)
+
+        fun renderList(query: String) {
+            listContainer.removeAllViews()
+            val q = query.trim().lowercase()
+            val filtered = if (q.isEmpty()) names else names.filter { it.lowercase().contains(q) }
+            if (filtered.isEmpty()) {
+                listContainer.addView(TextView(this).apply {
+                    text = "No matching models"
+                    setTextColor(p.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(24), dp(12), dp(24))
+                })
+                return
+            }
+            filtered.forEach { name ->
+                val selected = name == current
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    background = ThemePalette.selectableRounded(
+                        this@SettingsActivity,
+                        fill = if (selected) p.brandSoft else p.cardBg,
+                        pressedFill = p.pillBg,
+                        stroke = if (selected) p.brandStart else p.cardBorder,
+                        radiusDp = 14f,
+                        strokeDp = if (selected) 1.5f else 1f,
+                    )
+                    setPadding(dp(14), dp(13), dp(14), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                    setOnClickListener {
+                        model.setText(name)
+                        dialog.dismiss()
+                    }
+                }
+                row.addView(TextView(this).apply {
+                    text = name
+                    setTextColor(if (selected) p.brandStart else p.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (selected) {
+                    row.addView(ImageView(this).apply {
+                        setImageResource(R.drawable.ic_check)
+                        setColorFilter(p.brandStart)
+                        layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) }
+                    })
+                }
+                listContainer.addView(row)
+            }
+        }
+        renderList("")
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderList(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        applyBottomSheetInsets(sheet, dp(20))
+        dialog.setContentView(sheet)
+        dialog.show()
     }
 
     // ---------------------------------------------------------------- Keyboard Settings Bottom Sheet (Design/07 & 11)
@@ -461,15 +597,7 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
         }
-        val hashBadge = TextView(this).apply {
-            text = "#"
-            gravity = Gravity.CENTER
-            setTextColor(p.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.brandSoft, radiusDp = 10f)
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
-        }
+        val hashBadge = iconBadge(R.drawable.ic_number_row, p)
         val numSub = TextView(this).apply {
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -499,7 +627,7 @@ class SettingsActivity : Activity() {
         numberRowCard.addView(numSwitch)
         sheet.addView(numberRowCard)
 
-        // TYPING section: double-space period + typing tips
+        // TYPING section: double-space period + autocorrect + suggestions + clipboard
         sheet.addView(sheetSectionTitle("TYPING", p).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -513,20 +641,12 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
         }
-        fun typingRow(badge: String, title: String, sub: TextView, trailing: View): LinearLayout =
+        fun typingRow(iconRes: Int, title: String, sub: TextView, trailing: View): LinearLayout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(8), 0, dp(8))
-                addView(TextView(this@SettingsActivity).apply {
-                    text = badge
-                    gravity = Gravity.CENTER
-                    setTextColor(p.brandStart)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.brandSoft, radiusDp = 10f)
-                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
-                })
+                addView(iconBadge(iconRes, p))
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -545,23 +665,58 @@ class SettingsActivity : Activity() {
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }
-        typingCard.addView(typingRow(
-            "·", "Double-space period", mutedText("Tap space twice to type \". \""),
-            styledSwitch(p, Prefs.doubleSpacePeriod(this)) { Prefs.setDoubleSpacePeriod(this, it) },
-        ))
-        typingCard.addView(View(this).apply {
+        fun divider() = View(this).apply {
             setBackgroundColor(p.divider)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-        })
+        }
         typingCard.addView(typingRow(
-            "📋", "Clipboard history",
+            R.drawable.ic_period, "Double-space period", mutedText("Tap space twice to type \". \""),
+            styledSwitch(p, Prefs.doubleSpacePeriod(this)) { Prefs.setDoubleSpacePeriod(this, it) },
+        ))
+        typingCard.addView(divider())
+        typingCard.addView(typingRow(
+            R.drawable.ic_check, "Autocorrect",
+            mutedText("Fixes typos when you press space. Backspace right after it to undo."),
+            styledSwitch(p, Prefs.autocorrect(this)) { Prefs.setAutocorrect(this, it) },
+        ))
+        typingCard.addView(divider())
+        typingCard.addView(typingRow(
+            R.drawable.ic_suggestions, "Word suggestions",
+            mutedText("Shows words above the keys while you type; tap one to use it"),
+            styledSwitch(p, Prefs.wordSuggestions(this)) { Prefs.setWordSuggestions(this, it) },
+        ))
+        typingCard.addView(divider())
+        // Words kept by undoing a correction are remembered (only on this phone); this forgets them.
+        val learnedCount = Prefs.learnedWords(this).size
+        if (learnedCount > 0) {
+            typingCard.addView(TextView(this).apply {
+                text = "Remembering $learnedCount word${if (learnedCount == 1) "" else "s"} you kept · Tap to forget"
+                setTextColor(p.brandStart)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = ThemePalette.selectableRounded(
+                    this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 10f,
+                )
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8); bottomMargin = dp(8) }
+                setOnClickListener {
+                    Prefs.clearLearnedWords(this@SettingsActivity)
+                    text = "Learned words forgotten"
+                    setTextColor(p.textMuted)
+                    background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 10f)
+                    isClickable = false
+                }
+            })
+            typingCard.addView(divider())
+        }
+        typingCard.addView(typingRow(
+            R.drawable.ic_clipboard, "Clipboard history",
             mutedText("Keeps your last 25 copied texts, only on this phone"),
             styledSwitch(p, Prefs.clipboardHistoryEnabled(this)) { Prefs.setClipboardHistoryEnabled(this, it) },
         ))
-        typingCard.addView(View(this).apply {
-            setBackgroundColor(p.divider)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-        })
+        typingCard.addView(divider())
         typingCard.addView(mutedText(
             "Tips: tap 🌐 Translate on the keyboard and pick a language; hold a letter for accents (é, ö, ő…), hold . for ? ! and more, slide on the space bar to move the cursor."
         ).apply { setPadding(0, dp(10), 0, dp(8)) })
@@ -902,7 +1057,9 @@ class SettingsActivity : Activity() {
         sheet.addView(styleRow2)
         refreshStyleCards()
 
-        val scroll = ScrollView(this).apply { addView(sheet) }
+        applyBottomSheetInsets(sheet, dp(28))
+        val scroll = wrapInSheetScroll(sheet)
+        dialog.setOnDismissListener { refreshStickerGrid = null }
         dialog.setContentView(scroll)
         dialog.show()
     }
@@ -989,7 +1146,8 @@ class SettingsActivity : Activity() {
             }
         }
 
-        val scroll = ScrollView(this).apply { addView(sheet) }
+        applyBottomSheetInsets(sheet, dp(28))
+        val scroll = wrapInSheetScroll(sheet)
         dialog.setContentView(scroll)
         dialog.show()
     }
@@ -1080,7 +1238,9 @@ class SettingsActivity : Activity() {
             setTextColor(p.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 12f)
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = p.pillBg, pressedFill = p.brandSoft, radiusDp = 12f,
+            )
             setPadding(dp(12), dp(6), dp(12), dp(6))
             isClickable = true
             isFocusable = true
@@ -1099,11 +1259,58 @@ class SettingsActivity : Activity() {
 
     // ---------------------------------------------------------------- helpers
 
+    private class MaxHeightScrollView(ctx: android.content.Context, private val maxHeightPx: Int) : ScrollView(ctx) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val capped = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
+            super.onMeasure(widthMeasureSpec, capped)
+        }
+    }
+
+    private fun wrapInSheetScroll(sheet: View): ScrollView {
+        val maxH = (resources.displayMetrics.heightPixels * 0.85f).toInt()
+        return MaxHeightScrollView(this, maxH).apply {
+            isVerticalScrollBarEnabled = false
+            addView(sheet)
+        }
+    }
+
+    private fun applyBottomSheetInsets(sheet: View, baseBottomPx: Int) {
+        val baseLeft = sheet.paddingLeft
+        val baseTop = sheet.paddingTop
+        val baseRight = sheet.paddingRight
+        sheet.setOnApplyWindowInsetsListener { v, insets ->
+            val bottomInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.ime()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            v.setPadding(baseLeft, baseTop, baseRight, baseBottomPx + bottomInset)
+            insets
+        }
+    }
+
+    private fun iconBadge(iconRes: Int, p: AppPalette): ImageView = ImageView(this).apply {
+        setImageResource(iconRes)
+        setColorFilter(p.brandStart)
+        background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.brandSoft, radiusDp = 10f)
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
+    }
+
     private fun createBottomSheetDialog(): Dialog =
         Dialog(this, R.style.BottomSheetDialogTheme).apply {
+            val p = palette
             window?.apply {
                 setGravity(Gravity.BOTTOM)
                 setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                navigationBarColor = p.sheetBg
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val mask = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    decorView.post {
+                        insetsController?.setSystemBarsAppearance(if (p.isDark) 0 else mask, mask)
+                    }
+                }
             }
             setCanceledOnTouchOutside(true)
         }
@@ -1280,18 +1487,17 @@ class SettingsActivity : Activity() {
                     val iv = ImageView(this).apply {
                         scaleType = ImageView.ScaleType.FIT_CENTER
                         setPadding(dp(4), dp(4), dp(4), dp(4))
-                        background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, radiusDp = 12f)
+                        background = ThemePalette.selectableRounded(
+                            this@SettingsActivity, fill = p.inputBg, pressedFill = p.pillBg, radiusDp = 12f,
+                        )
+                        clipToOutline = true
                         layoutParams = LinearLayout.LayoutParams(0, size, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
                         contentDescription = "Sticker"
                         setOnClickListener {
-                            AlertDialog.Builder(this@SettingsActivity)
-                                .setTitle("Delete this ${if (StickerStore.isGif(file)) "GIF" else "sticker"}?")
-                                .setPositiveButton("Delete") { _, _ ->
-                                    StickerStore.delete(file)
-                                    refresh()
-                                }
-                                .setNegativeButton("Cancel", null)
-                                .show()
+                            showDeleteStickerSheet(file, p) {
+                                StickerStore.delete(file)
+                                refresh()
+                            }
                         }
                     }
                     row.addView(iv)
@@ -1313,5 +1519,93 @@ class SettingsActivity : Activity() {
         refresh()
         refreshStickerGrid = ::refresh
         return card
+    }
+
+    private fun showDeleteStickerSheet(file: java.io.File, p: AppPalette, onConfirm: () -> Unit) {
+        val dialog = createBottomSheetDialog()
+        val kind = if (StickerStore.isGif(file)) "GIF" else "sticker"
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+        }
+        sheet.addView(dragHandle(p))
+
+        val previewSize = dp(88)
+        val preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(previewSize, previewSize).apply { topMargin = dp(14) }
+        }
+        Thread {
+            val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.path, opts)
+            opts.inSampleSize = maxOf(1, maxOf(opts.outWidth, opts.outHeight) / (previewSize * 2))
+            opts.inJustDecodeBounds = false
+            val bmp = android.graphics.BitmapFactory.decodeFile(file.path, opts)
+            if (bmp != null) runOnUiThread { preview.setImageBitmap(bmp) }
+        }.start()
+        sheet.addView(preview)
+
+        sheet.addView(TextView(this).apply {
+            text = "Delete this $kind?"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        })
+        sheet.addView(TextView(this).apply {
+            text = "It will be removed from your QuickType keyboard."
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4); bottomMargin = dp(18) }
+        })
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        buttons.addView(TextView(this).apply {
+            text = "Cancel"
+            gravity = Gravity.CENTER
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = p.pillBg, pressedFill = p.divider, radiusDp = 22f,
+            )
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener { dialog.dismiss() }
+        })
+        buttons.addView(TextView(this).apply {
+            text = "Delete"
+            gravity = Gravity.CENTER
+            setTextColor(p.onBrand)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 22f)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                onConfirm()
+                dialog.dismiss()
+            }
+        })
+        sheet.addView(buttons)
+        applyBottomSheetInsets(sheet, dp(24))
+        dialog.setContentView(sheet)
+        dialog.show()
     }
 }
