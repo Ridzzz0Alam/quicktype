@@ -9,12 +9,22 @@ import java.net.URL
 /** The rewrite buttons shown on the keyboard toolbar. Add your own here. */
 enum class RewriteStyle(val label: String, val instruction: String) {
     POLISH("✨ Polish", "Improve clarity, grammar and flow while keeping the original tone."),
-    TRANSLATE("Translate", ""), // instruction built from the chosen language in AiClient.rewrite
+    TRANSLATE("🌐 Translate", ""), // instruction built from the chosen language in AiClient.rewrite
     FORMAL("Formal", "Make it professional, clear and polite."),
     FRIENDLY("Friendly", "Make it warm, casual and friendly."),
     SHORTER("Shorter", "Make it as concise as possible without losing meaning."),
     FIX("Fix typos", "Only fix spelling, grammar and punctuation. Change nothing else."),
 }
+
+/** Languages offered by the Translate button: label shown on the keyboard -> name given to the AI. */
+val TRANSLATE_LANGUAGES: List<Pair<String, String>> = listOf(
+    "Hungarian" to "Hungarian",
+    "Arabic" to "Arabic",
+    "Bangla" to "Bengali (Bangla)",
+    "German" to "German",
+    "Spanish" to "Spanish",
+    "Finnish" to "Finnish",
+)
 
 /** Where rewrites are sent. */
 enum class Provider(val label: String, val defaultModel: String, val keyHint: String) {

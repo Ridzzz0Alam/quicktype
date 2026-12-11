@@ -485,7 +485,7 @@ class SettingsActivity : Activity() {
         numberRowCard.addView(numSwitch)
         sheet.addView(numberRowCard)
 
-        // TYPING section: double-space period + Translate target language
+        // TYPING section: double-space period + typing tips
         sheet.addView(sheetSectionTitle("TYPING", p).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -539,36 +539,8 @@ class SettingsActivity : Activity() {
             setBackgroundColor(p.divider)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
         })
-        val langValue = TextView(this).apply {
-            text = Prefs.translateLanguage(this@SettingsActivity)
-            setTextColor(p.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        typingCard.addView(typingRow(
-            "🌐", "Translate to", mutedText("Language for the Translate button"), langValue,
-        ).apply {
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                val langs = Prefs.TRANSLATE_LANGUAGES
-                AlertDialog.Builder(this@SettingsActivity)
-                    .setTitle("Translate to")
-                    .setSingleChoiceItems(langs.toTypedArray(), langs.indexOf(Prefs.translateLanguage(this@SettingsActivity))) { d, which ->
-                        Prefs.setTranslateLanguage(this@SettingsActivity, langs[which])
-                        langValue.text = langs[which]
-                        d.dismiss()
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            }
-        })
-        typingCard.addView(View(this).apply {
-            setBackgroundColor(p.divider)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-        })
         typingCard.addView(mutedText(
-            "Tips: hold a letter for accents (é, ö, ő…), hold . for ? ! and more, slide on the space bar to move the cursor."
+            "Tips: tap 🌐 Translate on the keyboard and pick a language; hold a letter for accents (é, ö, ő…), hold . for ? ! and more, slide on the space bar to move the cursor."
         ).apply { setPadding(0, dp(10), 0, dp(8)) })
         sheet.addView(typingCard)
 

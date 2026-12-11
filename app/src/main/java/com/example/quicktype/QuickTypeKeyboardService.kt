@@ -59,8 +59,13 @@ class QuickTypeKeyboardService : InputMethodService() {
         val rewritten: String,
         /** Text typed in the "Type here…" bar that was rewritten; the result is inserted at the cursor. */
         val barText: String? = null,
+        /** Translate only: the language label picked on the keyboard. */
+        val language: String? = null,
     ) {
-        val label get() = style?.label?.replace("✨ ", "") ?: "Prompt"
+        val label get() = when {
+            style == RewriteStyle.TRANSLATE && language != null -> "Translate → $language"
+            else -> style?.label?.replace("✨ ", "")?.replace("🌐 ", "") ?: "Prompt"
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -185,7 +190,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnHeaderMic.setOnClickListener { startVoice() }
         btnHeaderToggle.setOnClickListener { toggleToolbar() }
 
-        aiClose.setOnClickListener { dismissAiPanel() }
+        aiClose.setOnClickListener {
+            dismissAiPanel()
+            setStatus("")
+        }
         aiRetryBtn.setOnClickListener { retryPendingRewrite() }
         aiInsertBtn.setOnClickListener { insertPendingRewrite() }
 
@@ -199,6 +207,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         isPasswordField = isPassword(info)
+        pickingLanguage = false
         selStart = info.initialSelStart
         selEnd = info.initialSelEnd
         if (lastResult?.field != fieldKey()) {
@@ -323,17 +332,49 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     // ---------------------------------------------------------------- views
 
+    /** True while the toolbar shows the Translate language choices instead of the AI buttons. */
+    private var pickingLanguage = false
+
     private fun buildToolbar() {
         toolbar.removeAllViews()
         val p = palette
+        if (pickingLanguage) {
+            toolbar.addView(makeToolbarItem("‹ Back") { showLanguagePicker(false) })
+            toolbar.addView(toolbarDivider(p))
+            toolbar.addView(TextView(this).apply {
+                text = "Translate to:"
+                setTextColor(p.kbMutedText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setPadding(dp(8), 0, dp(4), 0)
+            })
+            TRANSLATE_LANGUAGES.forEach { (label, aiName) ->
+                toolbar.addView(makeToolbarItem(label) {
+                    showLanguagePicker(false)
+                    rewrite(RewriteStyle.TRANSLATE, language = label to aiName)
+                })
+            }
+            return
+        }
         val styles = RewriteStyle.values()
         styles.forEachIndexed { idx, style ->
-            val label = if (style == RewriteStyle.TRANSLATE) "🌐 Translate → ${Prefs.translateLanguage(this)}" else style.label
-            toolbar.addView(makeToolbarItem(label) { rewrite(style) })
+            val onClick: () -> Unit = if (style == RewriteStyle.TRANSLATE) {
+                { showLanguagePicker(true) }
+            } else {
+                { rewrite(style) }
+            }
+            toolbar.addView(makeToolbarItem(style.label, onClick))
             if (idx < styles.lastIndex) toolbar.addView(toolbarDivider(p))
         }
         toolbar.addView(toolbarDivider(p))
         toolbar.addView(makeToolbarItem("↶ Undo") { undo() })
+    }
+
+    private fun showLanguagePicker(show: Boolean) {
+        if (pickingLanguage == show) return
+        pickingLanguage = show
+        if (!::toolbar.isInitialized) return
+        buildToolbar()
+        toolbarScroll.post { toolbarScroll.scrollTo(0, 0) }
     }
 
     private fun toolbarDivider(p: AppPalette): View = View(this).apply {
@@ -739,8 +780,9 @@ class QuickTypeKeyboardService : InputMethodService() {
      * Rewrite with a toolbar style. If text was typed in the "Type here…" bar, that text is
      * rewritten and the result goes in at the cursor; otherwise the selection or whole field is.
      */
-    private fun rewrite(style: RewriteStyle, fromBar: String? = null) {
+    private fun rewrite(style: RewriteStyle, fromBar: String? = null, language: Pair<String, String>? = null) {
         if (busy) return
+        if (style == RewriteStyle.TRANSLATE && language == null) return showLanguagePicker(true)
         val barText = fromBar ?: promptBuffer.toString().trim().takeIf { promptMode && it.isNotEmpty() }
         exitPromptMode()
         if (isPasswordField) return setStatus("AI is off in password fields")
@@ -767,15 +809,15 @@ class QuickTypeKeyboardService : InputMethodService() {
         val role = Prefs.role(this)
 
         Thread {
-            val language = Prefs.translateLanguage(this)
-            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, input, language) }
+            val target = language?.second ?: "English"
+            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, input, target) }
             main.post {
                 setBusy(false)
                 result.onSuccess { out ->
                     when {
                         out.isBlank() -> setStatus("The AI returned nothing")
                         source.field != fieldKey() -> setStatus("You left the text field - rewrite discarded")
-                        else -> showAiResponsePanel(PendingRewrite(style, null, source, out, barText))
+                        else -> showAiResponsePanel(PendingRewrite(style, null, source, out, barText, language?.first))
                     }
                 }.onFailure { e ->
                     setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
@@ -909,7 +951,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         val pending = pendingRewrite ?: return
         dismissAiPanel()
         when {
-            pending.style != null -> rewrite(pending.style, pending.barText)
+            pending.style != null -> rewrite(
+                pending.style, pending.barText,
+                TRANSLATE_LANGUAGES.firstOrNull { it.first == pending.language },
+            )
             pending.prompt != null -> runPrompt(pending.prompt)
         }
     }
