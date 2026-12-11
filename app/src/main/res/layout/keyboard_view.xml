@@ -27,6 +27,10 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
             android:text="Type here…"
             android:textColor="@color/kb_muted_text"
             android:textSize="13sp" />
@@ -52,6 +56,31 @@
             android:focusable="true"
             android:padding="7dp"
             android:src="@drawable/ic_chevron_down" />
+
+        <!-- Shown only while typing a prompt in the "Type here…" bar -->
+        <ImageView
+            android:id="@+id/btn_prompt_close"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="8dp"
+            android:clickable="true"
+            android:contentDescription="Cancel prompt"
+            android:focusable="true"
+            android:padding="9dp"
+            android:src="@drawable/ic_close"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/btn_prompt_send"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="8dp"
+            android:clickable="true"
+            android:contentDescription="Send prompt"
+            android:focusable="true"
+            android:padding="7dp"
+            android:src="@drawable/ic_arrow_up"
+            android:visibility="gone" />
     </LinearLayout>
 
     <!-- AI Rewrite Strip (Design/02, 06 orange suggestion bar aesthetic) -->

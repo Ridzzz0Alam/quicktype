@@ -44,9 +44,34 @@ object AiClient {
             " Keep the same language as the input and keep the meaning." +
             " Reply with ONLY the rewritten text - no quotes, no preamble, no explanation."
 
+        return complete(provider, apiKey, model, system, text)
+    }
+
+    /**
+     * A free-form prompt typed in the keyboard's "Type here…" bar.
+     * With [text]: apply the instruction to it. Without: write new text from the prompt.
+     */
+    fun prompt(
+        provider: Provider, apiKey: String, model: String, role: String,
+        instruction: String, text: String,
+    ): String {
+        val about = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
+        val tail = " Reply with ONLY the text to put in their text box - no quotes, no preamble, no explanation."
+        return if (text.isNotBlank()) {
+            val system = "You edit text that someone typed on their phone keyboard by following their instruction." +
+                about + " Unless the instruction says otherwise, keep the same language as the text." + tail
+            complete(provider, apiKey, model, system, "Instruction: $instruction\n\nText:\n$text")
+        } else {
+            val system = "You write text for someone typing on their phone keyboard, following their request " +
+                "(for example a message, reply, or note)." + about + tail
+            complete(provider, apiKey, model, system, instruction)
+        }
+    }
+
+    private fun complete(provider: Provider, apiKey: String, model: String, system: String, user: String): String {
         val out = when (provider) {
-            Provider.OLLAMA -> ollamaChat(apiKey, model, system, text)
-            Provider.ANTHROPIC -> anthropicMessage(apiKey, model, system, text)
+            Provider.OLLAMA -> ollamaChat(apiKey, model, system, user)
+            Provider.ANTHROPIC -> anthropicMessage(apiKey, model, system, user)
         }
         return cleanUp(out)
     }

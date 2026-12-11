@@ -50,11 +50,15 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     /** Pending rewrite shown in the inline AI Response card before the user taps Insert. */
+    /** An AI result waiting in the review panel: from a toolbar style, or from a typed prompt. */
     private data class PendingRewrite(
-        val style: RewriteStyle,
+        val style: RewriteStyle?,
+        val prompt: String?,
         val source: Span,
         val rewritten: String,
-    )
+    ) {
+        val label get() = style?.label?.replace("✨ ", "") ?: "Prompt"
+    }
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -79,6 +83,13 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var aiRetryText: TextView
     private lateinit var aiInsertBtn: View
     private var pendingRewrite: PendingRewrite? = null
+
+    // "Type here…" prompt bar: while active, keys type into the prompt instead of the app.
+    private lateinit var headerBar: View
+    private lateinit var btnPromptClose: ImageView
+    private lateinit var btnPromptSend: ImageView
+    private var promptMode = false
+    private val promptBuffer = StringBuilder()
 
     // Voice Input overlay (Design/04 & 16.jpg)
     private lateinit var voicePanel: View
@@ -164,6 +175,13 @@ class QuickTypeKeyboardService : InputMethodService() {
         voiceStatus = root.findViewById(R.id.voice_status)
         voicePartial = root.findViewById(R.id.voice_partial)
 
+        headerBar = root.findViewById(R.id.header_bar)
+        btnPromptClose = root.findViewById(R.id.btn_prompt_close)
+        btnPromptSend = root.findViewById(R.id.btn_prompt_send)
+        status.setOnClickListener { if (!promptMode) enterPromptMode() }
+        btnPromptClose.setOnClickListener { exitPromptMode() }
+        btnPromptSend.setOnClickListener { submitPrompt() }
+
         btnHeaderMic.setOnClickListener { startVoice() }
         btnFooterMic.setOnClickListener { startVoice() }
         btnHeaderToggle.setOnClickListener { toggleToolbar() }
@@ -190,6 +208,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             lastResult = null
         }
         dismissAiPanel()
+        exitPromptMode(clear = true)
         symbols = false
         shift = Shift.OFF
         updateAutoShift()
@@ -200,6 +219,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         if (::keysContainer.isInitialized) keysContainer.cancelAll()
+        exitPromptMode(clear = true)
         stopRepeat()
         cancelVoice()
         dismissAiPanel()
@@ -250,6 +270,12 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         btnHeaderMic.background = ThemePalette.orangeCircle(p)
         btnHeaderMic.setColorFilter(p.onBrand)
+
+        btnPromptSend.background = ThemePalette.orangeCircle(p)
+        btnPromptSend.setColorFilter(p.onBrand)
+        btnPromptClose.background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
+        btnPromptClose.setColorFilter(p.kbMutedText)
+        if (promptMode) showPromptBar()
 
         btnHeaderToggle.background = ThemePalette.orangeCircle(p)
         btnHeaderToggle.setColorFilter(p.onBrand)
@@ -608,7 +634,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun updateAutoShift() {
-        if (shift == Shift.LOCKED || selStart != selEnd) return
+        if (promptMode || shift == Shift.LOCKED || selStart != selEnd) return
         val info = currentInputEditorInfo ?: return
         val ic = currentInputConnection ?: return
         if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return
@@ -619,16 +645,27 @@ class QuickTypeKeyboardService : InputMethodService() {
     // ---------------------------------------------------------------- typing
 
     private fun commit(text: String) {
+        if (promptMode) {
+            promptBuffer.append(text)
+            showPromptBar()
+            return
+        }
         currentInputConnection?.commitText(text, 1)
     }
 
     private fun backspace() {
+        if (promptMode) {
+            if (promptBuffer.isNotEmpty()) promptBuffer.setLength(promptBuffer.length - 1)
+            showPromptBar()
+            return
+        }
         val ic = currentInputConnection ?: return
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingText(1, 0)
     }
 
     private fun enter() {
+        if (promptMode) return submitPrompt()
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
@@ -644,6 +681,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun rewrite(style: RewriteStyle) {
         if (busy) return
+        exitPromptMode()
         if (isPasswordField) return setStatus("AI is off in password fields")
 
         val provider = Prefs.provider(this)
@@ -667,7 +705,115 @@ class QuickTypeKeyboardService : InputMethodService() {
                     when {
                         out.isBlank() -> setStatus("The AI returned nothing")
                         source.field != fieldKey() -> setStatus("You left the text field - rewrite discarded")
-                        else -> showAiResponsePanel(PendingRewrite(style, source, out))
+                        else -> showAiResponsePanel(PendingRewrite(style, null, source, out))
+                    }
+                }.onFailure { e ->
+                    setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+        }.start()
+    }
+
+    // ---------------------------------------------------------------- "Type here…" prompt bar
+
+    private fun enterPromptMode() {
+        if (isPasswordField) return setStatus("AI is off in password fields")
+        if (busy) return
+        dismissAiPanel()
+        if (listening) cancelVoice()
+        promptMode = true
+        symbols = false
+        buildKeys()
+        setShift(if (promptBuffer.isEmpty()) Shift.ON else Shift.OFF)
+        showPromptBar()
+    }
+
+    /** Leave the prompt bar. Keeps the typed prompt (for coming back) unless [clear]. */
+    private fun exitPromptMode(clear: Boolean = false) {
+        if (clear) promptBuffer.setLength(0)
+        if (!promptMode) return
+        promptMode = false
+        if (!::headerBar.isInitialized) return
+        headerBar.background = null
+        status.ellipsize = android.text.TextUtils.TruncateAt.END
+        status.setTextColor(palette.kbMutedText)
+        btnPromptClose.visibility = View.GONE
+        btnPromptSend.visibility = View.GONE
+        btnHeaderMic.visibility = View.VISIBLE
+        btnHeaderToggle.visibility = View.VISIBLE
+        setShift(Shift.OFF)
+        updateAutoShift()
+        setStatus("")
+    }
+
+    /** Draws the bar as an active input: orange outline, the prompt so far and a cursor. */
+    private fun showPromptBar() {
+        if (!::headerBar.isInitialized) return
+        val p = palette
+        headerBar.background = ThemePalette.roundedCard(
+            this, fill = p.kbKey, stroke = p.brandStart, radiusDp = 18f, strokeDp = 1.4f,
+        )
+        btnHeaderMic.visibility = View.GONE
+        btnHeaderToggle.visibility = View.GONE
+        btnPromptClose.visibility = View.VISIBLE
+        btnPromptSend.visibility = View.VISIBLE
+        if (promptBuffer.isEmpty()) {
+            status.ellipsize = android.text.TextUtils.TruncateAt.END
+            val hint = "Ask AI… e.g. \"make it polite\""
+            status.text = android.text.SpannableString("▍$hint").apply {
+                setSpan(android.text.style.ForegroundColorSpan(p.brandStart), 0, 1, 0)
+                setSpan(android.text.style.ForegroundColorSpan(p.kbMutedText), 1, length, 0)
+            }
+        } else {
+            status.ellipsize = android.text.TextUtils.TruncateAt.START // long prompts: show the end
+            status.text = android.text.SpannableString("$promptBuffer▍").apply {
+                setSpan(android.text.style.ForegroundColorSpan(p.kbKeyText), 0, length - 1, 0)
+                setSpan(android.text.style.ForegroundColorSpan(p.brandStart), length - 1, length, 0)
+            }
+        }
+    }
+
+    private fun submitPrompt() {
+        val prompt = promptBuffer.toString().trim()
+        if (prompt.isEmpty()) return showPromptBar()
+        exitPromptMode()
+        runPrompt(prompt)
+    }
+
+    /**
+     * Run a typed prompt. With text selected (or anything in the field) the prompt is applied
+     * to it; in an empty field the AI writes new text, inserted at the cursor.
+     */
+    private fun runPrompt(prompt: String) {
+        if (busy) return
+        if (isPasswordField) return setStatus("AI is off in password fields")
+        val provider = Prefs.provider(this)
+        val apiKey = Prefs.apiKey(this, provider)
+        if (apiKey.isBlank()) return setStatus("Add your API key in the QuickType app first")
+
+        val source = selectedSpan() ?: wholeFieldSpan()?.takeIf { it.text.isNotBlank() }
+            ?: run {
+                refreshSelection()
+                if (selStart < 0) return setStatus("Couldn't read this text field")
+                Span(fieldKey(), minOf(selStart, selEnd), "") // empty field: insert new text at the cursor
+            }
+
+        setBusy(true)
+        setStatus(if (source.text.isEmpty()) "Writing…" else "Applying your prompt…")
+        val model = Prefs.model(this, provider)
+        val role = Prefs.role(this)
+        Thread {
+            val result = runCatching { AiClient.prompt(provider, apiKey, model, role, prompt, source.text) }
+            main.post {
+                setBusy(false)
+                result.onSuccess { out ->
+                    when {
+                        out.isBlank() -> setStatus("The AI returned nothing")
+                        source.field != fieldKey() -> setStatus("You left the text field - result discarded")
+                        else -> {
+                            promptBuffer.setLength(0) // used; next tap on the bar starts fresh
+                            showAiResponsePanel(PendingRewrite(null, prompt, source, out))
+                        }
                     }
                 }.onFailure { e ->
                     setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
@@ -678,7 +824,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun showAiResponsePanel(pending: PendingRewrite) {
         pendingRewrite = pending
-        aiHeader.text = "AI RESPONSE · ${pending.style.label.replace("✨ ", "").uppercase()}"
+        aiHeader.text = "AI RESPONSE · ${pending.label.uppercase()}"
         aiText.text = pending.rewritten
         aiPanel.visibility = View.VISIBLE
         setStatus("Review & tap Insert")
@@ -690,9 +836,12 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun retryPendingRewrite() {
-        val style = pendingRewrite?.style ?: return
+        val pending = pendingRewrite ?: return
         dismissAiPanel()
-        rewrite(style)
+        when {
+            pending.style != null -> rewrite(pending.style)
+            pending.prompt != null -> runPrompt(pending.prompt)
+        }
     }
 
     private fun insertPendingRewrite() {
@@ -709,7 +858,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         replaceRange(at, at + pending.source.text.length, pending.rewritten)
         lastOriginal = pending.source.text
         lastResult = Span(pending.source.field, at, pending.rewritten)
-        Prefs.recordRewrite(this, pending.style.label, pending.source.text, pending.rewritten)
+        Prefs.recordRewrite(this, pending.label, pending.source.text, pending.rewritten)
         dismissAiPanel()
         setStatus("Inserted - tap Undo to restore")
     }
@@ -833,7 +982,8 @@ class QuickTypeKeyboardService : InputMethodService() {
                     ?.firstOrNull()
                 if (!heard.isNullOrBlank()) {
                     // Add a leading space if dictation lands right after a word ("thanks!hello" -> "thanks! hello")
-                    val before = currentInputConnection?.getTextBeforeCursor(1, 0)
+                    val before = if (promptMode) promptBuffer.takeLast(1)
+                    else currentInputConnection?.getTextBeforeCursor(1, 0)
                     val gap = if (!before.isNullOrEmpty() && !before[0].isWhitespace()) " " else ""
                     commit("$gap$heard ")
                     Prefs.recordMicSession(this@QuickTypeKeyboardService, heard)
