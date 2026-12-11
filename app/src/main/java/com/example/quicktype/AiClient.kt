@@ -9,6 +9,7 @@ import java.net.URL
 /** The rewrite buttons shown on the keyboard toolbar. Add your own here. */
 enum class RewriteStyle(val label: String, val instruction: String) {
     POLISH("✨ Polish", "Improve clarity, grammar and flow while keeping the original tone."),
+    TRANSLATE("Translate", ""), // instruction built from the chosen language in AiClient.rewrite
     FORMAL("Formal", "Make it professional, clear and polite."),
     FRIENDLY("Friendly", "Make it warm, casual and friendly."),
     SHORTER("Shorter", "Make it as concise as possible without losing meaning."),
@@ -36,13 +37,20 @@ object AiClient {
 
     fun rewrite(
         provider: Provider, apiKey: String, model: String, role: String,
-        style: RewriteStyle, text: String,
+        style: RewriteStyle, text: String, translateTo: String = "English",
     ): String {
         val about = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
-        val system = "You rewrite text that someone typed on their phone keyboard. " +
-            style.instruction + about +
-            " Keep the same language as the input and keep the meaning." +
-            " Reply with ONLY the rewritten text - no quotes, no preamble, no explanation."
+        val system = if (style == RewriteStyle.TRANSLATE) {
+            "You translate text that someone typed on their phone keyboard into $translateTo." +
+                " Keep the meaning, tone and formatting. If it is already in $translateTo, just fix any mistakes." +
+                about +
+                " Reply with ONLY the translation - no quotes, no preamble, no explanation."
+        } else {
+            "You rewrite text that someone typed on their phone keyboard. " +
+                style.instruction + about +
+                " Keep the same language as the input and keep the meaning." +
+                " Reply with ONLY the rewritten text - no quotes, no preamble, no explanation."
+        }
 
         return complete(provider, apiKey, model, system, text)
     }

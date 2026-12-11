@@ -41,6 +41,8 @@ object Prefs {
     private const val KEY_NUMBER_ROW = "show_number_row"
     private const val KEY_STYLE = "key_style"
     private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
+    private const val KEY_DOUBLE_SPACE = "double_space_period"
+    private const val KEY_TRANSLATE_TO = "translate_language"
     private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
     private const val KEY_THEME_MODE = "theme_mode"
 
@@ -104,6 +106,23 @@ object Prefs {
 
     fun setKeyStyle(ctx: Context, style: KeyStyle) =
         sp(ctx).edit().putString(KEY_STYLE, style.name).apply()
+
+    fun doubleSpacePeriod(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_DOUBLE_SPACE, true)
+
+    fun setDoubleSpacePeriod(ctx: Context, on: Boolean) =
+        sp(ctx).edit().putBoolean(KEY_DOUBLE_SPACE, on).apply()
+
+    /** Target language of the Translate button. */
+    fun translateLanguage(ctx: Context): String = sp(ctx).getString(KEY_TRANSLATE_TO, "English") ?: "English"
+
+    fun setTranslateLanguage(ctx: Context, language: String) =
+        sp(ctx).edit().putString(KEY_TRANSLATE_TO, language).apply()
+
+    val TRANSLATE_LANGUAGES = listOf(
+        "English", "Hungarian", "Spanish", "French", "German", "Italian", "Portuguese", "Dutch",
+        "Polish", "Romanian", "Ukrainian", "Russian", "Turkish", "Arabic", "Hindi", "Bengali",
+        "Urdu", "Chinese (Simplified)", "Japanese", "Korean",
+    )
 
     fun hapticEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_HAPTIC_ENABLED, true)
 

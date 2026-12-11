@@ -485,6 +485,93 @@ class SettingsActivity : Activity() {
         numberRowCard.addView(numSwitch)
         sheet.addView(numberRowCard)
 
+        // TYPING section: double-space period + Translate target language
+        sheet.addView(sheetSectionTitle("TYPING", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(20) }
+        })
+        val typingCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        fun typingRow(badge: String, title: String, sub: TextView, trailing: View): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(8))
+                addView(TextView(this@SettingsActivity).apply {
+                    text = badge
+                    gravity = Gravity.CENTER
+                    setTextColor(p.brandStart)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.brandSoft, radiusDp = 10f)
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
+                })
+                addView(LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = title
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    addView(sub)
+                })
+                addView(trailing)
+            }
+        fun mutedText(t: String) = TextView(this).apply {
+            text = t
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        typingCard.addView(typingRow(
+            "·", "Double-space period", mutedText("Tap space twice to type \". \""),
+            styledSwitch(p, Prefs.doubleSpacePeriod(this)) { Prefs.setDoubleSpacePeriod(this, it) },
+        ))
+        typingCard.addView(View(this).apply {
+            setBackgroundColor(p.divider)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        })
+        val langValue = TextView(this).apply {
+            text = Prefs.translateLanguage(this@SettingsActivity)
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        typingCard.addView(typingRow(
+            "🌐", "Translate to", mutedText("Language for the Translate button"), langValue,
+        ).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val langs = Prefs.TRANSLATE_LANGUAGES
+                AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Translate to")
+                    .setSingleChoiceItems(langs.toTypedArray(), langs.indexOf(Prefs.translateLanguage(this@SettingsActivity))) { d, which ->
+                        Prefs.setTranslateLanguage(this@SettingsActivity, langs[which])
+                        langValue.text = langs[which]
+                        d.dismiss()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        })
+        typingCard.addView(View(this).apply {
+            setBackgroundColor(p.divider)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        })
+        typingCard.addView(mutedText(
+            "Tips: hold a letter for accents (é, ö, ő…), hold . for ? ! and more, slide on the space bar to move the cursor."
+        ).apply { setPadding(0, dp(10), 0, dp(8)) })
+        sheet.addView(typingCard)
+
         // 2. SOUND section (3x2 grid matching Design/07.jpg)
         val soundHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

@@ -21,6 +21,7 @@ import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -89,6 +90,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var btnPromptClose: ImageView
     private lateinit var btnPromptSend: ImageView
     private var promptMode = false
+    private var lastKeyWasSpace = false
     private val promptBuffer = StringBuilder()
 
     // Voice Input overlay (Design/04 & 16.jpg)
@@ -267,6 +269,11 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnHeaderMic.background = ThemePalette.orangeCircle(p)
         btnHeaderMic.setColorFilter(p.onBrand)
 
+        keysContainer.popupFill = p.kbKey
+        keysContainer.popupText = p.kbKeyText
+        keysContainer.popupSelectedFill = p.brandStart
+        keysContainer.popupSelectedText = p.onBrand
+
         btnPromptSend.background = ThemePalette.orangeCircle(p)
         btnPromptSend.setColorFilter(p.onBrand)
         btnPromptClose.background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
@@ -321,7 +328,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         val p = palette
         val styles = RewriteStyle.values()
         styles.forEachIndexed { idx, style ->
-            toolbar.addView(makeToolbarItem(style.label) { rewrite(style) })
+            val label = if (style == RewriteStyle.TRANSLATE) "🌐 Translate → ${Prefs.translateLanguage(this)}" else style.label
+            toolbar.addView(makeToolbarItem(label) { rewrite(style) })
             if (idx < styles.lastIndex) toolbar.addView(toolbarDivider(p))
         }
         toolbar.addView(toolbarDivider(p))
@@ -427,12 +435,15 @@ class QuickTypeKeyboardService : InputMethodService() {
             buildKeys()
         })
         row4.addView(makeTextKey(",", 1f, keyH) { commit(",") })
-        row4.addView(makeTextKey("quicktype", 4.2f, keyH, sound = KeyKind.SPACE) { commit(" ") }.apply {
+        row4.addView(makeTextKey(
+            "quicktype", 4.2f, keyH, sound = KeyKind.SPACE,
+            onSlide = { steps -> moveCursor(steps) },
+        ) { typeSpace() }.apply {
             setTextColor(palette.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         })
-        row4.addView(makeTextKey(".", 1f, keyH) { commit(".") })
+        row4.addView(makeTextKey(".", 1f, keyH, alternates = { PERIOD_ALTERNATES }) { commit(".") })
         row4.addView(makeIconKey(
             iconRes = R.drawable.ic_enter,
             weight = 1.8f,
@@ -447,7 +458,13 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun charKey(c: Char, heightPx: Int): View {
-        val key = makeTextKey(charLabel(c), 1f, heightPx) {
+        val accents = ACCENTS[c]
+        val key = makeTextKey(
+            charLabel(c), 1f, heightPx,
+            alternates = accents?.let { list ->
+                { if (shift != Shift.OFF) list.map { it.uppercase() } else list }
+            },
+        ) {
             commit(charLabel(c))
             if (shift == Shift.ON) setShift(Shift.OFF)
         }
@@ -476,7 +493,10 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun makeTextKey(
         label: String, weight: Float, heightPx: Int,
-        special: Boolean = false, sound: KeyKind = KeyKind.STANDARD, onClick: () -> Unit,
+        special: Boolean = false, sound: KeyKind = KeyKind.STANDARD,
+        alternates: (() -> List<String>)? = null,
+        onSlide: ((Int) -> Unit)? = null,
+        onClick: () -> Unit,
     ): TextView = TextView(this).apply {
         text = label
         gravity = Gravity.CENTER
@@ -486,7 +506,16 @@ class QuickTypeKeyboardService : InputMethodService() {
         isClickable = true
         isSoundEffectsEnabled = false
         layoutParams = keyLayoutParams(weight, heightPx)
-        KeyTouchLayout.setAction(this, KeyAction(sound, onCommit = onClick))
+        KeyTouchLayout.setAction(
+            this,
+            KeyAction(
+                sound,
+                alternates = alternates,
+                onAlternate = if (alternates != null) { alt -> typeAlternate(alt) } else null,
+                onSlide = onSlide,
+                onCommit = onClick,
+            ),
+        )
         setOnClickListener { // accessibility (TalkBack) only; touches go through KeyTouchLayout
             performKeyHaptic(it)
             click(sound)
@@ -623,7 +652,53 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     // ---------------------------------------------------------------- typing
 
+    /** An accent (or punctuation) picked from a held key. */
+    private fun typeAlternate(text: String) {
+        click(KeyKind.STANDARD)
+        commit(text)
+        if (shift == Shift.ON) setShift(Shift.OFF)
+    }
+
+    /** Space; a second space right after a word turns into ". " when the setting is on. */
+    private fun typeSpace() {
+        val again = lastKeyWasSpace
+        if (again && Prefs.doubleSpacePeriod(this)) {
+            if (promptMode) {
+                val n = promptBuffer.length
+                if (n >= 2 && promptBuffer[n - 1] == ' ' && endsSentence(promptBuffer[n - 2])) {
+                    promptBuffer.setLength(n - 1)
+                    commit(". ")
+                    return
+                }
+            } else {
+                val ic = currentInputConnection
+                val before = ic?.getTextBeforeCursor(2, 0)
+                if (ic != null && before != null && before.length == 2 && before[1] == ' ' && endsSentence(before[0])) {
+                    ic.beginBatchEdit()
+                    ic.deleteSurroundingText(1, 0)
+                    ic.commitText(". ", 1)
+                    ic.endBatchEdit()
+                    lastKeyWasSpace = false
+                    return
+                }
+            }
+        }
+        commit(" ")
+        lastKeyWasSpace = true
+    }
+
+    private fun endsSentence(c: Char) = c.isLetterOrDigit() || c == ')' || c == '"' || c == '\''
+
+    /** Slide on the space bar: move the cursor [steps] characters (negative = left). */
+    private fun moveCursor(steps: Int) {
+        lastKeyWasSpace = false
+        if (promptMode) return
+        val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        repeat(Math.abs(steps)) { sendDownUpKeyEvents(code) }
+    }
+
     private fun commit(text: String) {
+        lastKeyWasSpace = false
         if (promptMode) {
             promptBuffer.append(text)
             showPromptBar()
@@ -633,6 +708,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun backspace() {
+        lastKeyWasSpace = false
         if (promptMode) {
             if (promptBuffer.isNotEmpty()) promptBuffer.setLength(promptBuffer.length - 1)
             showPromptBar()
@@ -644,6 +720,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun enter() {
+        lastKeyWasSpace = false
         if (promptMode) return submitPrompt()
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo
@@ -690,7 +767,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         val role = Prefs.role(this)
 
         Thread {
-            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, input) }
+            val language = Prefs.translateLanguage(this)
+            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, input, language) }
             main.post {
                 setBusy(false)
                 result.onSuccess { out ->
@@ -1061,5 +1139,21 @@ class QuickTypeKeyboardService : InputMethodService() {
         const val REPEAT_DELAY_MS = 400L
         const val REPEAT_INTERVAL_MS = 50L
         const val DOUBLE_TAP_MS = 300L
+
+        /** Held-key accents, most common first (Hungarian ő/ű included). */
+        val ACCENTS: Map<Char, List<String>> = mapOf(
+            'a' to listOf("á", "à", "â", "ä", "ã", "å", "æ", "ā"),
+            'c' to listOf("ç", "ć", "č"),
+            'e' to listOf("é", "è", "ê", "ë", "ē", "ę", "ė"),
+            'i' to listOf("í", "ì", "î", "ï", "ī", "į"),
+            'l' to listOf("ł"),
+            'n' to listOf("ñ", "ń"),
+            'o' to listOf("ó", "ö", "ő", "ò", "ô", "õ", "ø", "œ"),
+            's' to listOf("ß", "ś", "š"),
+            'u' to listOf("ú", "ü", "ű", "ù", "û", "ū"),
+            'y' to listOf("ý", "ÿ"),
+            'z' to listOf("ž", "ź", "ż"),
+        )
+        val PERIOD_ALTERNATES = listOf("?", "!", ",", "'", "\"", "-", ":", ";", "…")
     }
 }
