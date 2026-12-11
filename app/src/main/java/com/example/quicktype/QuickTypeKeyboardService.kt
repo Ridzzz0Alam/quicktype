@@ -2,6 +2,8 @@ package com.example.quicktype
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
@@ -26,6 +28,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -95,6 +99,12 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var btnPromptClose: ImageView
     private lateinit var btnPromptSend: ImageView
     private var promptMode = false
+
+    // Emoji / clipboard / stickers panel
+    private lateinit var mediaHost: android.widget.FrameLayout
+    private var mediaPanel: MediaPanel? = null
+    private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { recordClip() }
     private var lastKeyWasSpace = false
     private val promptBuffer = StringBuilder()
 
@@ -142,12 +152,16 @@ class QuickTypeKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         sounds = KeySounds(this)
+        clipboard?.addPrimaryClipChangedListener(clipListener)
     }
 
     override fun onCreateInputView(): View {
         val root = layoutInflater.inflate(R.layout.keyboard_view, null)
         rootView = root.findViewById(R.id.keyboard_root)
         keysContainer = root.findViewById(R.id.keys)
+        mediaHost = root.findViewById(R.id.media_panel_host)
+        mediaPanel?.release()
+        mediaPanel = null
         keysContainer.listener = object : KeyTouchLayout.Listener {
             override fun onKeyDown(key: View, action: KeyAction) {
                 performKeyHaptic(key)
@@ -215,6 +229,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             lastResult = null
         }
         dismissAiPanel()
+        hideMediaPanel()
         exitPromptMode(clear = true)
         symbols = false
         shift = Shift.OFF
@@ -230,6 +245,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         stopRepeat()
         cancelVoice()
         dismissAiPanel()
+        hideMediaPanel()
         super.onFinishInputView(finishingInput)
     }
 
@@ -250,6 +266,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     private val autoShiftCheck = Runnable { updateAutoShift() }
 
     override fun onDestroy() {
+        clipboard?.removePrimaryClipChangedListener(clipListener)
+        mediaPanel?.release()
         stopRepeat()
         recognizer?.destroy()
         recognizer = null
@@ -475,9 +493,12 @@ class QuickTypeKeyboardService : InputMethodService() {
             symbols = !symbols
             buildKeys()
         })
+        row4.addView(makeIconKey(R.drawable.ic_emoji, 1f, keyH, special = true) { showMediaPanel() }.apply {
+            contentDescription = "Emoji, clipboard and stickers"
+        })
         row4.addView(makeTextKey(",", 1f, keyH) { commit(",") })
         row4.addView(makeTextKey(
-            "quicktype", 4.2f, keyH, sound = KeyKind.SPACE,
+            "quicktype", 3.4f, keyH, sound = KeyKind.SPACE,
             onSlide = { steps -> moveCursor(steps) },
         ) { typeSpace() }.apply {
             setTextColor(palette.brandStart)
@@ -751,13 +772,31 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun backspace() {
         lastKeyWasSpace = false
         if (promptMode) {
-            if (promptBuffer.isNotEmpty()) promptBuffer.setLength(promptBuffer.length - 1)
+            if (promptBuffer.isNotEmpty()) promptBuffer.setLength(promptBuffer.length - lastCharLength(promptBuffer))
             showPromptBar()
             return
         }
         val ic = currentInputConnection ?: return
-        val selected = ic.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingText(1, 0)
+        if (selStart >= 0 && selStart != selEnd) {
+            ic.commitText("", 1)
+            return
+        }
+        // Delete a whole character: emoji and flags are several code units long.
+        val before = ic.getTextBeforeCursor(16, 0)
+        ic.deleteSurroundingText(if (before.isNullOrEmpty()) 1 else lastCharLength(before), 0)
+    }
+
+    /** Length (in UTF-16 units) of the last user-visible character of [text]. */
+    private fun lastCharLength(text: CharSequence): Int {
+        val n = text.length
+        if (n == 0) return 0
+        val last = text[n - 1]
+        // Plain letters, digits and punctuation: the common, fast case.
+        if (!Character.isSurrogate(last) && last != '\uFE0F' && last != '\u20E3' && last != '\u200D') return 1
+        val it = android.icu.text.BreakIterator.getCharacterInstance()
+        it.setText(text.toString())
+        val start = it.preceding(n)
+        return if (start == android.icu.text.BreakIterator.DONE) 1 else n - start
     }
 
     private fun enter() {
@@ -822,6 +861,110 @@ class QuickTypeKeyboardService : InputMethodService() {
                 }.onFailure { e ->
                     setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
                 }
+            }
+        }.start()
+    }
+
+    // ---------------------------------------------------------------- emoji / clipboard / stickers
+
+    private val mediaHostCallbacks = object : MediaPanel.Host {
+        override val palette: AppPalette get() = this@QuickTypeKeyboardService.palette
+        override fun typeText(text: String) = commit(text)
+        override fun backspace() {
+            click(KeyKind.DELETE)
+            this@QuickTypeKeyboardService.backspace()
+        }
+        override fun closePanel() = hideMediaPanel()
+        override fun sendSticker(file: java.io.File) = this@QuickTypeKeyboardService.sendSticker(file)
+        override fun addStickers() {
+            hideMediaPanel()
+            startActivity(
+                Intent(this@QuickTypeKeyboardService, SettingsActivity::class.java)
+                    .putExtra(SettingsActivity.EXTRA_ADD_STICKERS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+        }
+        override fun tapFeedback(view: View) {
+            performKeyHaptic(view)
+            click(KeyKind.STANDARD)
+        }
+    }
+
+    private fun showMediaPanel() {
+        if (!::mediaHost.isInitialized) return
+        dismissAiPanel()
+        if (listening) cancelVoice()
+        val panel = mediaPanel ?: MediaPanel(this, mediaHostCallbacks).also {
+            mediaPanel = it
+            mediaHost.addView(it, android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            ))
+        }
+        keysContainer.cancelAll()
+        // Exactly the height of the letter keys, so the keyboard doesn't jump in size.
+        val keysHeight = (keysContainer.parent as View).height
+        if (keysHeight > 0) {
+            mediaHost.layoutParams = mediaHost.layoutParams.apply { height = keysHeight }
+        }
+        panel.show()
+        mediaHost.visibility = View.VISIBLE
+    }
+
+    private fun hideMediaPanel() {
+        if (!::mediaHost.isInitialized || mediaHost.visibility != View.VISIBLE) return
+        mediaHost.visibility = View.GONE
+        mediaPanel?.onHidden()
+    }
+
+    /** Saves copied text to the clipboard history (only on this phone, and never secrets). */
+    private fun recordClip() {
+        if (!Prefs.clipboardHistoryEnabled(this) || isPasswordField) return
+        val clip = runCatching { clipboard?.primaryClip }.getOrNull() ?: return
+        val extras = clip.description?.extras
+        // Password managers mark what they copy as sensitive (Android 13+ key; checked by name).
+        if (extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
+        if (clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        Prefs.addClipboardItem(this, text)
+        mediaPanel?.onClipboardChanged()
+    }
+
+    /** Sends a saved sticker / GIF into the app, if the app accepts images here. */
+    private fun sendSticker(file: java.io.File) {
+        exitPromptMode()
+        val info = currentInputEditorInfo ?: return
+        val accepted = info.contentMimeTypes.orEmpty()
+        fun accepts(mime: String) = accepted.any { ClipDescription.compareMimeTypes(mime, it) }
+        val mime = StickerStore.mimeOf(file) ?: return
+        if (accepted.isEmpty()) return setStatus("This app doesn't accept stickers or GIFs here")
+        Thread {
+            var send: java.io.File? = file
+            var sendMime = mime
+            if (!accepts(mime)) {
+                // A static sticker can still go as PNG; a GIF can't without losing its animation.
+                if (mime != "image/gif" && accepts("image/png")) {
+                    send = StickerStore.pngCopy(this, file)
+                    sendMime = "image/png"
+                } else {
+                    send = null
+                }
+            }
+            main.post {
+                if (send == null) {
+                    setStatus(if (mime == "image/gif") "This app doesn't accept GIFs here" else "This app doesn't accept this sticker type")
+                    return@post
+                }
+                val ic = currentInputConnection ?: return@post
+                val content = InputContentInfo(
+                    StickerStore.uriFor(this, send),
+                    ClipDescription(send.name, arrayOf(sendMime)),
+                    null,
+                )
+                val ok = runCatching {
+                    ic.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
+                }.getOrDefault(false)
+                setStatus(if (ok) "" else "Couldn't send it here")
             }
         }.start()
     }
@@ -938,6 +1081,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         pendingRewrite = pending
         aiHeader.text = "AI RESPONSE · ${pending.label.uppercase()}"
         aiText.text = pending.rewritten
+        hideMediaPanel()
         aiPanel.visibility = View.VISIBLE
         setStatus("Review & tap Insert")
     }
@@ -1139,6 +1283,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         main.removeCallbacks(hideVoiceLater)
         voiceStatus.text = "Listening…"
         voicePartial.text = "Tap to stop recording"
+        hideMediaPanel()
         voicePanel.visibility = View.VISIBLE
         voiceOrb.start()
         setStatus("Voice input active")

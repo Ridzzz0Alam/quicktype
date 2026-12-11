@@ -93,6 +93,7 @@ class SettingsActivity : Activity() {
         getSharedPreferences("settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefsListener)
 
         bindViews()
+        maybeOpenStickerPicker(intent)
 
         Provider.values().forEach { drafts[it] = Prefs.apiKey(this, it) to Prefs.model(this, it) }
         provider = Prefs.provider(this)
@@ -172,6 +173,19 @@ class SettingsActivity : Activity() {
         roleInput = findViewById(R.id.edit_role)
         saveButton = findViewById(R.id.btn_save)
         testInput = findViewById(R.id.edit_test)
+        // Let the test box accept stickers/GIFs from the keyboard, so they can be tried here.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            testInput.setOnReceiveContentListener(arrayOf("image/*")) { _, payload ->
+                val clip = payload.clip
+                val hasImage = (0 until clip.itemCount).any { clip.getItemAt(it).uri != null }
+                if (hasImage) {
+                    Toast.makeText(this, "Sticker received - it works! Try it in a chat app.", Toast.LENGTH_SHORT).show()
+                    null // handled
+                } else {
+                    payload // plain text: let the box insert it as usual
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- theming
@@ -539,10 +553,27 @@ class SettingsActivity : Activity() {
             setBackgroundColor(p.divider)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
         })
+        typingCard.addView(typingRow(
+            "📋", "Clipboard history",
+            mutedText("Keeps your last 25 copied texts, only on this phone"),
+            styledSwitch(p, Prefs.clipboardHistoryEnabled(this)) { Prefs.setClipboardHistoryEnabled(this, it) },
+        ))
+        typingCard.addView(View(this).apply {
+            setBackgroundColor(p.divider)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        })
         typingCard.addView(mutedText(
             "Tips: tap 🌐 Translate on the keyboard and pick a language; hold a letter for accents (é, ö, ő…), hold . for ? ! and more, slide on the space bar to move the cursor."
         ).apply { setPadding(0, dp(10), 0, dp(8)) })
         sheet.addView(typingCard)
+
+        // STICKERS & GIFS section
+        sheet.addView(sheetSectionTitle("STICKERS & GIFS", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(20) }
+        })
+        sheet.addView(stickerSection(p))
 
         // 2. SOUND section (3x2 grid matching Design/07.jpg)
         val soundHeaderRow = LinearLayout(this).apply {
@@ -1141,7 +1172,146 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private companion object {
-        const val REQ_MIC = 1
+    companion object {
+        /** Set by the keyboard's "+" sticker tile: open the photo picker right away. */
+        const val EXTRA_ADD_STICKERS = "add_stickers"
+        private const val REQ_MIC = 1
+        private const val REQ_STICKERS = 2
+    }
+
+    // ---------------------------------------------------------------- stickers & GIFs
+
+    /** Redraws the sticker grid in the Keyboard Settings sheet while it is open. */
+    private var refreshStickerGrid: (() -> Unit)? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        maybeOpenStickerPicker(intent)
+    }
+
+    private fun maybeOpenStickerPicker(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_ADD_STICKERS, false) != true) return
+        intent.removeExtra(EXTRA_ADD_STICKERS)
+        openStickerPicker()
+    }
+
+    private fun openStickerPicker() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/gif", "image/png", "image/webp", "image/jpeg"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(pick, REQ_STICKERS) }
+            .onFailure { Toast.makeText(this, "No photo picker on this phone", Toast.LENGTH_SHORT).show() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_STICKERS || resultCode != RESULT_OK || data == null) return
+        val uris = buildList {
+            data.data?.let { add(it) }
+            data.clipData?.let { clip -> for (i in 0 until clip.itemCount) add(clip.getItemAt(i).uri) }
+        }.distinct()
+        if (uris.isEmpty()) return
+        Thread {
+            val saved = uris.count { StickerStore.import(this, it) }
+            runOnUiThread {
+                val msg = when (saved) {
+                    0 -> "Couldn't add - only GIF, PNG, WebP and JPEG images work"
+                    1 -> "Added 1 sticker"
+                    else -> "Added $saved stickers"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                refreshStickerGrid?.invoke()
+            }
+        }.start()
+    }
+
+    /** Section of the Keyboard Settings sheet: add stickers/GIFs, tap one to delete it. */
+    private fun stickerSection(p: AppPalette): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val info = TextView(this).apply {
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        }
+        val addBtn = TextView(this).apply {
+            text = "+  Add from phone"
+            gravity = Gravity.CENTER
+            setTextColor(p.onBrand)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 22f)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10); bottomMargin = dp(10) }
+            setOnClickListener { openStickerPicker() }
+        }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(info)
+        card.addView(addBtn)
+        card.addView(grid)
+
+        fun refresh() {
+            val files = StickerStore.list(this, gifs = false) + StickerStore.list(this, gifs = true)
+            info.text = if (files.isEmpty()) {
+                "Add your own stickers and GIFs to the keyboard (😀 key → Stickers / GIF). You can also share any " +
+                    "image or GIF to \"Save to QuickType\" from another app."
+            } else {
+                "${files.size} saved · tap one to delete it. Share images to \"Save to QuickType\" to add more."
+            }
+            grid.removeAllViews()
+            val size = dp(64)
+            files.chunked(4).forEach { rowFiles ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                rowFiles.forEach { file ->
+                    val iv = ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setPadding(dp(4), dp(4), dp(4), dp(4))
+                        background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, radiusDp = 12f)
+                        layoutParams = LinearLayout.LayoutParams(0, size, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                        contentDescription = "Sticker"
+                        setOnClickListener {
+                            AlertDialog.Builder(this@SettingsActivity)
+                                .setTitle("Delete this ${if (StickerStore.isGif(file)) "GIF" else "sticker"}?")
+                                .setPositiveButton("Delete") { _, _ ->
+                                    StickerStore.delete(file)
+                                    refresh()
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        }
+                    }
+                    row.addView(iv)
+                    Thread {
+                        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeFile(file.path, opts)
+                        opts.inSampleSize = maxOf(1, maxOf(opts.outWidth, opts.outHeight) / (size * 2))
+                        opts.inJustDecodeBounds = false
+                        val bmp = android.graphics.BitmapFactory.decodeFile(file.path, opts)
+                        if (bmp != null) runOnUiThread { iv.setImageBitmap(bmp) }
+                    }.start()
+                }
+                repeat(4 - rowFiles.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, size, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                }
+                grid.addView(row)
+            }
+        }
+        refresh()
+        refreshStickerGrid = ::refresh
+        return card
     }
 }

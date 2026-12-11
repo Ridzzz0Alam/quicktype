@@ -42,6 +42,12 @@ object Prefs {
     private const val KEY_STYLE = "key_style"
     private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
     private const val KEY_DOUBLE_SPACE = "double_space_period"
+    private const val KEY_CLIP_ENABLED = "clipboard_history_enabled"
+    private const val KEY_CLIP_ITEMS = "clipboard_history"
+    private const val KEY_RECENT_EMOJI = "recent_emoji"
+    private const val MAX_CLIPS = 25
+    private const val MAX_CLIP_CHARS = 4000
+    private const val MAX_RECENT_EMOJI = 32
     private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
     private const val KEY_THEME_MODE = "theme_mode"
 
@@ -110,6 +116,55 @@ object Prefs {
 
     fun setDoubleSpacePeriod(ctx: Context, on: Boolean) =
         sp(ctx).edit().putBoolean(KEY_DOUBLE_SPACE, on).apply()
+
+    // ---- clipboard history (kept only on the phone)
+
+    fun clipboardHistoryEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_CLIP_ENABLED, true)
+
+    fun setClipboardHistoryEnabled(ctx: Context, on: Boolean) {
+        val e = sp(ctx).edit().putBoolean(KEY_CLIP_ENABLED, on)
+        if (!on) e.remove(KEY_CLIP_ITEMS) // turning it off also forgets what was saved
+        e.apply()
+    }
+
+    /** Newest first. */
+    fun clipboardItems(ctx: Context): List<String> = readList(ctx, KEY_CLIP_ITEMS)
+
+    fun addClipboardItem(ctx: Context, text: String) {
+        val item = text.take(MAX_CLIP_CHARS)
+        val list = clipboardItems(ctx).filter { it != item }.toMutableList()
+        list.add(0, item)
+        writeList(ctx, KEY_CLIP_ITEMS, list.take(MAX_CLIPS))
+    }
+
+    fun removeClipboardItem(ctx: Context, text: String) =
+        writeList(ctx, KEY_CLIP_ITEMS, clipboardItems(ctx).filter { it != text })
+
+    fun clearClipboardItems(ctx: Context) = sp(ctx).edit().remove(KEY_CLIP_ITEMS).apply()
+
+    // ---- recently used emoji
+
+    fun recentEmoji(ctx: Context): List<String> = readList(ctx, KEY_RECENT_EMOJI)
+
+    fun addRecentEmoji(ctx: Context, emoji: String) {
+        val list = recentEmoji(ctx).filter { it != emoji }.toMutableList()
+        list.add(0, emoji)
+        writeList(ctx, KEY_RECENT_EMOJI, list.take(MAX_RECENT_EMOJI))
+    }
+
+    private fun readList(ctx: Context, key: String): List<String> {
+        val raw = sp(ctx).getString(key, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).map { arr.getString(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeList(ctx: Context, key: String, list: List<String>) {
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(it) }
+        sp(ctx).edit().putString(key, arr.toString()).apply()
+    }
 
     fun hapticEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_HAPTIC_ENABLED, true)
 

@@ -323,5 +323,12 @@
                     android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
+
+        <!-- Layer 4: Emoji / Clipboard / Stickers / GIFs panel (filled in code by MediaPanel) -->
+        <FrameLayout
+            android:id="@+id/media_panel_host"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>
