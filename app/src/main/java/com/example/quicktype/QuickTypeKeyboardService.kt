@@ -56,6 +56,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         val prompt: String?,
         val source: Span,
         val rewritten: String,
+        /** Text typed in the "Type here…" bar that was rewritten; the result is inserted at the cursor. */
+        val barText: String? = null,
     ) {
         val label get() = style?.label?.replace("✨ ", "") ?: "Prompt"
     }
@@ -69,8 +71,6 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var status: TextView
     private lateinit var btnHeaderMic: ImageView
     private lateinit var btnHeaderToggle: ImageView
-    private lateinit var btnGlobe: ImageView
-    private lateinit var btnFooterMic: ImageView
 
     // Inline AI Response overlay (Design/09.jpg)
     private lateinit var aiPanel: View
@@ -155,8 +155,6 @@ class QuickTypeKeyboardService : InputMethodService() {
         status = root.findViewById(R.id.status)
         btnHeaderMic = root.findViewById(R.id.btn_header_mic)
         btnHeaderToggle = root.findViewById(R.id.btn_header_toggle)
-        btnGlobe = root.findViewById(R.id.btn_globe)
-        btnFooterMic = root.findViewById(R.id.btn_footer_mic)
 
         aiPanel = root.findViewById(R.id.ai_response_panel)
         aiHeader = root.findViewById(R.id.ai_response_header)
@@ -183,9 +181,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnPromptSend.setOnClickListener { submitPrompt() }
 
         btnHeaderMic.setOnClickListener { startVoice() }
-        btnFooterMic.setOnClickListener { startVoice() }
         btnHeaderToggle.setOnClickListener { toggleToolbar() }
-        btnGlobe.setOnClickListener { switchKeyboard() }
 
         aiClose.setOnClickListener { dismissAiPanel() }
         aiRetryBtn.setOnClickListener { retryPendingRewrite() }
@@ -281,8 +277,6 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnHeaderToggle.setColorFilter(p.onBrand)
         btnHeaderToggle.rotation = if (toolbarExpanded) 0f else 180f
 
-        btnGlobe.setColorFilter(p.kbKeyText)
-        btnFooterMic.setColorFilter(p.kbKeyText)
 
         // Style inline AI Response card (Design/09.jpg)
         aiPanel.setBackgroundColor(p.kbBg)
@@ -318,21 +312,6 @@ class QuickTypeKeyboardService : InputMethodService() {
         toolbarExpanded = !toolbarExpanded
         toolbarScroll.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
         btnHeaderToggle.animate().rotation(if (toolbarExpanded) 0f else 180f).setDuration(160).start()
-    }
-
-    private fun switchKeyboard() {
-        val switched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            switchToNextInputMethod(false)
-        } else {
-            @Suppress("DEPRECATION")
-            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-            @Suppress("DEPRECATION")
-            imm.switchToNextInputMethod(window.window?.attributes?.token, false)
-        }
-        if (!switched) {
-            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showInputMethodPicker()
-        }
     }
 
     // ---------------------------------------------------------------- views
@@ -679,8 +658,13 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     // ---------------------------------------------------------------- AI & inline response card
 
-    private fun rewrite(style: RewriteStyle) {
+    /**
+     * Rewrite with a toolbar style. If text was typed in the "Type here…" bar, that text is
+     * rewritten and the result goes in at the cursor; otherwise the selection or whole field is.
+     */
+    private fun rewrite(style: RewriteStyle, fromBar: String? = null) {
         if (busy) return
+        val barText = fromBar ?: promptBuffer.toString().trim().takeIf { promptMode && it.isNotEmpty() }
         exitPromptMode()
         if (isPasswordField) return setStatus("AI is off in password fields")
 
@@ -688,9 +672,17 @@ class QuickTypeKeyboardService : InputMethodService() {
         val apiKey = Prefs.apiKey(this, provider)
         if (apiKey.isBlank()) return setStatus("Add your API key in the QuickType app first")
 
-        val source = selectedSpan() ?: wholeFieldSpan()
-            ?: return setStatus("Couldn't read the text in this field")
-        if (source.text.isBlank()) return setStatus("Type something first")
+        val source: Span
+        if (barText != null) {
+            refreshSelection()
+            if (selStart < 0) return setStatus("Couldn't read this text field")
+            source = selectedSpan() ?: Span(fieldKey(), minOf(selStart, selEnd), "") // replace selection, or insert at cursor
+        } else {
+            source = selectedSpan() ?: wholeFieldSpan()
+                ?: return setStatus("Couldn't read the text in this field")
+            if (source.text.isBlank()) return setStatus("Type something first")
+        }
+        val input = barText ?: source.text
 
         setBusy(true)
         setStatus("Rewriting…")
@@ -698,14 +690,14 @@ class QuickTypeKeyboardService : InputMethodService() {
         val role = Prefs.role(this)
 
         Thread {
-            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, source.text) }
+            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, input) }
             main.post {
                 setBusy(false)
                 result.onSuccess { out ->
                     when {
                         out.isBlank() -> setStatus("The AI returned nothing")
                         source.field != fieldKey() -> setStatus("You left the text field - rewrite discarded")
-                        else -> showAiResponsePanel(PendingRewrite(style, null, source, out))
+                        else -> showAiResponsePanel(PendingRewrite(style, null, source, out, barText))
                     }
                 }.onFailure { e ->
                     setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
@@ -839,7 +831,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         val pending = pendingRewrite ?: return
         dismissAiPanel()
         when {
-            pending.style != null -> rewrite(pending.style)
+            pending.style != null -> rewrite(pending.style, pending.barText)
             pending.prompt != null -> runPrompt(pending.prompt)
         }
     }
@@ -858,7 +850,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         replaceRange(at, at + pending.source.text.length, pending.rewritten)
         lastOriginal = pending.source.text
         lastResult = Span(pending.source.field, at, pending.rewritten)
-        Prefs.recordRewrite(this, pending.label, pending.source.text, pending.rewritten)
+        Prefs.recordRewrite(this, pending.label, pending.barText ?: pending.source.text, pending.rewritten)
+        if (pending.barText != null) promptBuffer.setLength(0) // used; the bar starts empty next time
         dismissAiPanel()
         setStatus("Inserted - tap Undo to restore")
     }

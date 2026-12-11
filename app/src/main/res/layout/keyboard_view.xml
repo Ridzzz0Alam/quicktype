@@ -107,7 +107,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <!-- Layer 1: Key rows + bottom utility footer (globe & mic) -->
+        <!-- Layer 1: Key rows -->
         <LinearLayout
             android:id="@+id/keys_wrapper"
             android:layout_width="match_parent"
@@ -122,42 +122,6 @@
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp" />
 
-            <!-- Subtle bottom row matching Design/02, 06, 14 (Globe on left, Mic on right) -->
-            <LinearLayout
-                android:id="@+id/footer_bar"
-                android:layout_width="match_parent"
-                android:layout_height="36dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="16dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="16dp">
-
-                <ImageView
-                    android:id="@+id/btn_globe"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:clickable="true"
-                    android:contentDescription="Switch keyboard"
-                    android:focusable="true"
-                    android:padding="5dp"
-                    android:src="@drawable/ic_globe" />
-
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-
-                <ImageView
-                    android:id="@+id/btn_footer_mic"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:clickable="true"
-                    android:contentDescription="Voice typing"
-                    android:focusable="true"
-                    android:padding="5dp"
-                    android:src="@drawable/ic_mic" />
-            </LinearLayout>
         </LinearLayout>
 
         <!-- Layer 2: Inline AI Response Preview Card (exact match to Design/09.jpg) -->
