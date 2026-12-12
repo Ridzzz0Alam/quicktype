@@ -65,11 +65,18 @@ class QuickTypeKeyboardService : InputMethodService() {
         val barText: String? = null,
         /** Translate only: the language label picked on the keyboard. */
         val language: String? = null,
+        /** One of the user's own toolbar buttons. */
+        val custom: CustomPrompt? = null,
+        /** Reply only: the copied message being answered. */
+        val replyTo: String? = null,
     ) {
         val label get() = when {
+            custom != null -> custom.label
             style == RewriteStyle.TRANSLATE && language != null -> "Translate → $language"
-            else -> style?.label?.replace("✨ ", "")?.replace("🌐 ", "") ?: "Prompt"
+            else -> style?.label?.replace("✨ ", "")?.replace("🌐 ", "")?.replace("💬 ", "") ?: "Prompt"
         }
+        /** Tone check only describes the text; there is nothing to insert. */
+        val insertable get() = style != RewriteStyle.TONE
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -141,6 +148,17 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var voiceStatus: TextView
     private lateinit var voicePartial: TextView
 
+    // Settings read when the keyboard opens (never per keystroke)
+    private var customPrompts: List<CustomPrompt> = emptyList()
+    private var snippets: Map<String, String> = emptyMap()
+    private var heightPercent = 100
+    private var oneHanded = OneHanded.OFF
+    private lateinit var keysWrapper: LinearLayout
+    private var sideColumn: LinearLayout? = null
+    /** ";" was just typed at the start of a word: the next word may be a text shortcut. */
+    private var shortcutStart = false
+    private var wordIsShortcut = false
+
     private var palette: AppPalette = ThemePalette.Light
     private var keyStyle: KeyStyle = KeyStyle.DEFAULT
     private var showNumberRow = false
@@ -185,6 +203,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         val root = layoutInflater.inflate(R.layout.keyboard_view, null)
         rootView = root.findViewById(R.id.keyboard_root)
         keysContainer = root.findViewById(R.id.keys)
+        keysWrapper = root.findViewById(R.id.keys_wrapper)
+        sideColumn = null
         mediaHost = root.findViewById(R.id.media_panel_host)
         mediaPanel?.release()
         mediaPanel = null
@@ -326,6 +346,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         autocorrectOn = Prefs.autocorrect(this)
         suggestionsOn = Prefs.wordSuggestions(this)
         words?.setLearned(Prefs.learnedWords(this))
+        customPrompts = Prefs.customPrompts(this)
+        snippets = Prefs.snippets(this).associate { it.key to it.text }
+        heightPercent = Prefs.keyboardHeight(this)
+        oneHanded = Prefs.oneHanded(this)
 
         if (!::rootView.isInitialized) return
         val p = palette
@@ -381,6 +405,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         buildToolbar()
         buildKeys()
+        applyOneHanded()
         toolbarScroll.post {
             if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) {
                 stripHeight = toolbarScroll.height
@@ -420,18 +445,23 @@ class QuickTypeKeyboardService : InputMethodService() {
             }
             return
         }
-        val styles = RewriteStyle.values()
-        styles.forEachIndexed { idx, style ->
-            val onClick: () -> Unit = if (style == RewriteStyle.TRANSLATE) {
-                { showLanguagePicker(true) }
-            } else {
-                { rewrite(style) }
+        // Built-in styles, then the user's own buttons, then Undo and one-handed mode.
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        RewriteStyle.values().forEach { style ->
+            items += style.label to when (style) {
+                RewriteStyle.TRANSLATE -> { { showLanguagePicker(true) } }
+                RewriteStyle.REPLY -> { { replyToClipboard() } }
+                else -> { { rewrite(style) } }
             }
-            toolbar.addView(makeToolbarItem(style.label, onClick))
-            if (idx < styles.lastIndex) toolbar.addView(toolbarDivider(p))
+            // The user's buttons go right after the most used ones, where they are easy to reach.
+            if (style == RewriteStyle.REPLY) customPrompts.forEach { c -> items += c.label to { rewrite(null, custom = c) } }
         }
-        toolbar.addView(toolbarDivider(p))
-        toolbar.addView(makeToolbarItem("↶ Undo") { undo() })
+        items += "↶ Undo" to { undo() }
+        items += (if (oneHanded == OneHanded.OFF) "⇥ One-hand" else "⇿ Full width") to { toggleOneHanded() }
+        items.forEachIndexed { idx, (label, onClick) ->
+            if (idx > 0) toolbar.addView(toolbarDivider(p))
+            toolbar.addView(makeToolbarItem(label, onClick))
+        }
     }
 
     private fun showLanguagePicker(show: Boolean) {
@@ -484,13 +514,66 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
     }
 
+    private fun toggleOneHanded() {
+        oneHanded = if (oneHanded == OneHanded.OFF) OneHanded.RIGHT else OneHanded.OFF
+        Prefs.setOneHanded(this, oneHanded)
+        applyOneHanded()
+        buildToolbar()
+    }
+
+    /** One-handed: the keys shrink to one side, with buttons on the other to switch side or leave. */
+    private fun applyOneHanded() {
+        if (!::keysWrapper.isInitialized) return
+        val p = palette
+        keysWrapper.orientation = LinearLayout.HORIZONTAL
+        keysWrapper.removeAllViews()
+        if (oneHanded == OneHanded.OFF) {
+            keysWrapper.addView(keysContainer, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            return
+        }
+        fun sideButton(label: String, desc: String, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            contentDescription = desc
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
+            setOnClickListener {
+                performKeyHaptic(it)
+                click(KeyKind.STANDARD)
+                onClick()
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(0, dp(8), 0, dp(8)) }
+        }
+        val side = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(sideButton(if (oneHanded == OneHanded.RIGHT) "⇤" else "⇥", "Move keys to the other side") {
+                oneHanded = if (oneHanded == OneHanded.RIGHT) OneHanded.LEFT else OneHanded.RIGHT
+                Prefs.setOneHanded(this@QuickTypeKeyboardService, oneHanded)
+                applyOneHanded()
+            })
+            addView(sideButton("⇿", "Full-width keyboard") { toggleOneHanded() })
+        }
+        sideColumn = side
+        val keysLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.84f)
+        val sideLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.16f)
+        if (oneHanded == OneHanded.LEFT) {
+            keysWrapper.addView(keysContainer, keysLp)
+            keysWrapper.addView(side, sideLp)
+        } else {
+            keysWrapper.addView(side, sideLp)
+            keysWrapper.addView(keysContainer, keysLp)
+        }
+    }
+
     private fun buildKeys() {
         if (!::keysContainer.isInitialized) return
         keysContainer.removeAllViews()
         letterKeys.clear()
         shiftKeyView = null
 
-        val keyH = if (showNumberRow) dp(42) else dp(46)
+        val keyH = (if (showNumberRow) dp(42) else dp(46)) * heightPercent / 100
 
         // Optional dedicated Number Row (Design/03.jpg)
         if (showNumberRow && !symbols) {
@@ -826,11 +909,15 @@ class QuickTypeKeyboardService : InputMethodService() {
         lastCorrection = null
         if (text.length == 1 && isWordChar(text[0])) {
             previousWord = null
+            if (currentWord.isEmpty()) wordIsShortcut = shortcutStart && snippets.isNotEmpty()
+            shortcutStart = false
             rawCommit(text)
             currentWord.append(text)
             refreshSuggestions()
             return
         }
+        // ";" at the start of a word begins a text shortcut (";mail").
+        val startsShortcut = text == ";" && currentWord.isEmpty()
         if (text.length == 1 && text[0] in WORD_SEPARATORS) {
             // "word |" (space added by a picked suggestion) + "," -> "word,"
             if (hadAutoSpace && text[0] != ' ' && removeAutoSpace()) {
@@ -839,6 +926,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 return
             }
             finishWord(text)
+            shortcutStart = startsShortcut
             return
         }
         resetWordTracking()
@@ -928,7 +1016,10 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun finishWord(sep: String) {
         val typed = currentWord.toString()
         val analysis = lastAnalysis?.takeIf { it.typed == typed }
+        val shortcut = if (wordIsShortcut) snippets[typed.lowercase()] else null
         resetWordTracking()
+        // ";mail" + space -> the saved text
+        if (shortcut != null && replaceBeforeCursor(";$typed", shortcut + sep)) return
         if (typed.isNotEmpty() && autocorrectOn && (promptMode || fieldAllowsWords)) {
             val fix = (analysis ?: words?.analyze(typed, deep = false))?.autocorrect
             if (fix != null && fix != typed && replaceBeforeCursor(typed, fix + sep)) {
@@ -937,10 +1028,49 @@ class QuickTypeKeyboardService : InputMethodService() {
             }
         }
         rawCommit(sep)
-        if (typed.isNotEmpty()) {
-            previousWord = typed
-            previousSeparator = sep
+        if (typed.isEmpty()) return
+        previousWord = typed
+        previousSeparator = sep
+        when {
+            // Typed faster than the full check: run it now and fix the word a moment later.
+            analysis == null && autocorrectOn && (promptMode || fieldAllowsWords) -> lateCorrect(typed, sep)
+            else -> noteWordKept(typed)
         }
+    }
+
+    /**
+     * The full check of [typed] wasn't ready when [sep] was typed. Runs it in the background
+     * and, if it finds a fix, applies it, as long as the text is still "typed + sep" followed
+     * only by the word being typed now.
+     */
+    private fun lateCorrect(typed: String, sep: String) {
+        val engine = words ?: return
+        runCatching {
+            suggestExecutor.execute {
+                val fix = engine.analyze(typed, deep = true).autocorrect
+                main.post {
+                    if (fix == null || fix == typed) return@post noteWordKept(typed)
+                    if (lastCorrection != null || !(promptMode || fieldAllowsWords)) return@post
+                    val next = currentWord.toString()
+                    if (previousWord != null && previousWord != typed) return@post
+                    if (replaceBeforeCursor(typed + sep + next, fix + sep + next) && next.isEmpty()) {
+                        lastCorrection = Correction(typed, fix, sep)
+                        previousWord = null
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * [word] was typed and left as it is. A word that isn't in the dictionary becomes one of
+     * the user's own words (suggested, never corrected) once it has been typed [LEARN_AFTER] times.
+     */
+    private fun noteWordKept(word: String) {
+        if (noLearning || isPasswordField || !(promptMode || fieldAllowsWords)) return
+        if (word.length < 2 || !word.all { it.isLetter() || it == '\'' }) return
+        if (words?.isKnown(word) != false) return
+        if (Prefs.countTypedWord(this, word) >= LEARN_AFTER) learnWord(word)
     }
 
     /**
@@ -1015,6 +1145,8 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun resetWordTracking() {
         currentWord.setLength(0)
+        wordIsShortcut = false
+        shortcutStart = false
         lastCorrection = null
         previousWord = null
         autoSpace = false
@@ -1034,6 +1166,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         val typed = currentWord.toString()
         val engine = words
         val gen = suggestGen.incrementAndGet()
+        if (wordIsShortcut && typed.isNotEmpty()) {
+            val matches = snippets.entries.filter { it.key.startsWith(typed.lowercase()) }.take(3)
+            if (matches.isNotEmpty()) return showShortcutSuggestions(typed, matches)
+        }
         if (typed.isEmpty() || engine == null || !wordFeaturesActive()) {
             hideSuggestions()
             return
@@ -1100,6 +1236,46 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
     }
 
+    /** While typing ";ma": the matching shortcuts, tap one to put its text in. */
+    private fun showShortcutSuggestions(typed: String, matches: List<Map.Entry<String, String>>) {
+        if (!::suggestionStrip.isInitialized) return
+        val p = palette
+        suggestionStrip.removeAllViews()
+        matches.forEachIndexed { i, (key, text) ->
+            if (i > 0) suggestionStrip.addView(toolbarDivider(p))
+            suggestionStrip.addView(TextView(this).apply {
+                this.text = ";$key · ${text.replace('\n', ' ')}"
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(p.brandStart)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setPadding(dp(6), 0, dp(6), 0)
+                background = ThemePalette.selectableRounded(
+                    this@QuickTypeKeyboardService, fill = p.brandSoft, pressedFill = p.kbKeyPressed, radiusDp = 10f,
+                )
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    click(KeyKind.STANDARD)
+                    resetWordTracking()
+                    if (replaceBeforeCursor(";$typed", "$text ")) {
+                        lastKeyWasSpace = true
+                        autoSpace = true
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    setMargins(dp(3), dp(1), dp(3), dp(1))
+                }
+            })
+        }
+        if (suggestionStrip.visibility != View.VISIBLE) {
+            if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) stripHeight = toolbarScroll.height
+            suggestionStrip.layoutParams = suggestionStrip.layoutParams.apply { height = if (stripHeight > 0) stripHeight else dp(38) }
+            suggestionStrip.visibility = View.VISIBLE
+            toolbarScroll.visibility = View.GONE
+        }
+    }
+
     private fun hideSuggestions() {
         if (!::suggestionStrip.isInitialized || suggestionStrip.visibility != View.VISIBLE) return
         suggestionStrip.visibility = View.GONE
@@ -1138,6 +1314,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun enter() {
         lastKeyWasSpace = false
+        if (currentWord.isNotEmpty()) noteWordKept(currentWord.toString())
         resetWordTracking() // no autocorrect on Enter: it often sends the message straight away
         if (promptMode) return submitPrompt()
         val ic = currentInputConnection ?: return
@@ -1159,7 +1336,10 @@ class QuickTypeKeyboardService : InputMethodService() {
      * Rewrite with a toolbar style. If text was typed in the "Type here…" bar, that text is
      * rewritten and the result goes in at the cursor; otherwise the selection or whole field is.
      */
-    private fun rewrite(style: RewriteStyle, fromBar: String? = null, language: Pair<String, String>? = null) {
+    private fun rewrite(
+        style: RewriteStyle?, fromBar: String? = null, language: Pair<String, String>? = null,
+        custom: CustomPrompt? = null,
+    ) {
         if (busy) return
         if (style == RewriteStyle.TRANSLATE && language == null) return showLanguagePicker(true)
         val barText = fromBar ?: promptBuffer.toString().trim().takeIf { promptMode && it.isNotEmpty() }
@@ -1181,28 +1361,82 @@ class QuickTypeKeyboardService : InputMethodService() {
             if (source.text.isBlank()) return setStatus("Type something first")
         }
         val input = barText ?: source.text
+        val target = language?.second ?: "English"
+        runAi(
+            working = if (style == RewriteStyle.TONE) "Checking the tone…" else "Rewriting…",
+            make = { out -> PendingRewrite(style, null, source, out, barText, language?.first, custom) },
+        ) { req ->
+            if (style == RewriteStyle.TONE) AiClient.toneCheck(req, input)
+            else AiClient.rewrite(req, style, input, target, custom?.instruction)
+        }
+    }
 
+    /** Bumped to cancel the AI call in flight (panel closed, field left, a new call started). */
+    private var aiGen = 0
+
+    /** What the AI should know about where the text goes, built fresh for every call. */
+    private fun aiRequest(onPartial: ((String) -> Unit)? = null): AiClient.Request? {
+        val provider = Prefs.provider(this)
+        val apiKey = Prefs.apiKey(this, provider)
+        if (apiKey.isBlank()) return null
+        val app = if (Prefs.appAwareTone(this)) AppKind.of(currentInputEditorInfo?.packageName) else null
+        return AiClient.Request(provider, apiKey, Prefs.model(this, provider), Prefs.role(this), app, onPartial)
+    }
+
+    /**
+     * Runs [call] in the background. The answer streams into the review panel as it arrives
+     * and is shown, ready to insert, when it is complete.
+     */
+    private fun runAi(working: String, make: (String) -> PendingRewrite, call: (AiClient.Request) -> String) {
+        val gen = ++aiGen
+        val field = fieldKey()
+        val req = aiRequest { partial ->
+            main.post { if (gen == aiGen && busy) showStreaming(make(partial)) }
+        } ?: return setStatus("Add your API key in the QuickType app first")
         setBusy(true)
-        setStatus("Rewriting…")
-        val model = Prefs.model(this, provider)
-        val role = Prefs.role(this)
-
+        setStatus(working)
         Thread {
-            val target = language?.second ?: "English"
-            val result = runCatching { AiClient.rewrite(provider, apiKey, model, role, style, input, target) }
+            val result = runCatching { call(req) }
             main.post {
+                if (gen != aiGen) return@post // cancelled
                 setBusy(false)
                 result.onSuccess { out ->
                     when {
-                        out.isBlank() -> setStatus("The AI returned nothing")
-                        source.field != fieldKey() -> setStatus("You left the text field - rewrite discarded")
-                        else -> showAiResponsePanel(PendingRewrite(style, null, source, out, barText, language?.first))
+                        out.isBlank() -> failAi("The AI returned nothing")
+                        field != fieldKey() -> failAi("You left the text field - result discarded")
+                        else -> showAiResponsePanel(make(out))
                     }
-                }.onFailure { e ->
-                    setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
-                }
+                }.onFailure { e -> failAi("Error: ${e.message ?: e.javaClass.simpleName}") }
             }
         }.start()
+    }
+
+    private fun failAi(message: String) {
+        dismissAiPanel()
+        setStatus(message)
+    }
+
+    /** Copied a message? Writes a reply to it; text typed in the prompt bar says what to answer. */
+    private fun replyToClipboard(message: String? = null, guideText: String? = null) {
+        if (busy) return
+        val guide = guideText ?: promptBuffer.toString().trim().takeIf { promptMode }.orEmpty()
+        exitPromptMode()
+        if (isPasswordField) return setStatus("AI is off in password fields")
+        val msg = (message ?: latestClipText())?.trim()
+        if (msg.isNullOrEmpty()) return setStatus("Copy the message you want to answer first")
+        // The reply replaces the selection, or whatever is in the box (a draft is improved into it).
+        val source = selectedSpan() ?: wholeFieldSpan() ?: return setStatus("Couldn't read this text field")
+        runAi(
+            working = "Writing a reply…",
+            make = { out -> PendingRewrite(RewriteStyle.REPLY, guide, source, out, replyTo = msg) },
+        ) { req -> AiClient.reply(req, msg, guide, source.text) }
+    }
+
+    /** The newest copied text: the system clipboard (a keyboard may read it), else the saved history. */
+    private fun latestClipText(): String? {
+        val clip = runCatching { clipboard?.primaryClip }.getOrNull()
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        return text?.takeIf { it.isNotBlank() } ?: Prefs.clipboardItems(this).firstOrNull()
     }
 
     // ---------------------------------------------------------------- emoji / clipboard / stickers
@@ -1215,6 +1449,10 @@ class QuickTypeKeyboardService : InputMethodService() {
             this@QuickTypeKeyboardService.backspace()
         }
         override fun closePanel() = hideMediaPanel()
+        override fun replyTo(text: String) {
+            hideMediaPanel()
+            replyToClipboard(message = text)
+        }
         override fun sendSticker(file: java.io.File) = this@QuickTypeKeyboardService.sendSticker(file)
         override fun addStickers() {
             hideMediaPanel()
@@ -1396,41 +1634,50 @@ class QuickTypeKeyboardService : InputMethodService() {
                 Span(fieldKey(), minOf(selStart, selEnd), "") // empty field: insert new text at the cursor
             }
 
-        setBusy(true)
-        setStatus(if (source.text.isEmpty()) "Writing…" else "Applying your prompt…")
-        val model = Prefs.model(this, provider)
-        val role = Prefs.role(this)
-        Thread {
-            val result = runCatching { AiClient.prompt(provider, apiKey, model, role, prompt, source.text) }
-            main.post {
-                setBusy(false)
-                result.onSuccess { out ->
-                    when {
-                        out.isBlank() -> setStatus("The AI returned nothing")
-                        source.field != fieldKey() -> setStatus("You left the text field - result discarded")
-                        else -> {
-                            promptBuffer.setLength(0) // used; next tap on the bar starts fresh
-                            showAiResponsePanel(PendingRewrite(null, prompt, source, out))
-                        }
-                    }
-                }.onFailure { e ->
-                    setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
-                }
-            }
-        }.start()
+        runAi(
+            working = if (source.text.isEmpty()) "Writing…" else "Applying your prompt…",
+            make = { out -> PendingRewrite(null, prompt, source, out) },
+        ) { req -> AiClient.prompt(req, prompt, source.text) }
     }
 
     private fun showAiResponsePanel(pending: PendingRewrite) {
         pendingRewrite = pending
-        aiHeader.text = "AI RESPONSE · ${pending.label.uppercase()}"
+        aiHeader.text = if (pending.insertable) "AI RESPONSE · ${pending.label.uppercase()}" else "TONE CHECK"
         aiText.text = pending.rewritten
+        aiInsertBtn.visibility = if (pending.insertable) View.VISIBLE else View.GONE
+        setPanelButtonsEnabled(true)
         hideMediaPanel()
         aiPanel.visibility = View.VISIBLE
-        setStatus("Review & tap Insert")
+        setStatus(if (pending.insertable) "Review & tap Insert" else "How your message comes across")
     }
 
+    /** The answer so far, while it streams in: shown, but not insertable yet. */
+    private fun showStreaming(partial: PendingRewrite) {
+        pendingRewrite = null
+        aiHeader.text = if (partial.insertable) "AI RESPONSE · ${partial.label.uppercase()} · WRITING…" else "TONE CHECK…"
+        aiText.text = partial.rewritten
+        aiInsertBtn.visibility = if (partial.insertable) View.VISIBLE else View.GONE
+        setPanelButtonsEnabled(false)
+        if (aiPanel.visibility != View.VISIBLE) {
+            hideMediaPanel()
+            aiPanel.visibility = View.VISIBLE
+        }
+    }
+
+    private fun setPanelButtonsEnabled(on: Boolean) {
+        listOf(aiInsertBtn, aiRetryBtn).forEach {
+            it.isEnabled = on
+            it.alpha = if (on) 1f else 0.4f
+        }
+    }
+
+    /** Closes the review panel and cancels the AI call behind it, if it is still running. */
     private fun dismissAiPanel() {
         pendingRewrite = null
+        if (busy) {
+            aiGen++
+            setBusy(false)
+        }
         if (::aiPanel.isInitialized) aiPanel.visibility = View.GONE
     }
 
@@ -1438,16 +1685,19 @@ class QuickTypeKeyboardService : InputMethodService() {
         val pending = pendingRewrite ?: return
         dismissAiPanel()
         when {
-            pending.style != null -> rewrite(
+            pending.style == RewriteStyle.REPLY -> replyToClipboard(pending.replyTo, pending.prompt.orEmpty())
+            pending.style != null || pending.custom != null -> rewrite(
                 pending.style, pending.barText,
                 TRANSLATE_LANGUAGES.firstOrNull { it.first == pending.language },
+                pending.custom,
             )
             pending.prompt != null -> runPrompt(pending.prompt)
         }
     }
 
     private fun insertPendingRewrite() {
-        val pending = pendingRewrite ?: return dismissAiPanel()
+        val pending = pendingRewrite ?: return // still writing
+        if (!pending.insertable) return dismissAiPanel()
         if (pending.source.field != fieldKey()) {
             dismissAiPanel()
             return setStatus("You left the text field - rewrite discarded")
@@ -1461,7 +1711,9 @@ class QuickTypeKeyboardService : InputMethodService() {
         lastOriginal = pending.source.text
         lastResult = Span(pending.source.field, at, pending.rewritten)
         Prefs.recordRewrite(this, pending.label, pending.barText ?: pending.source.text, pending.rewritten)
-        if (pending.barText != null) promptBuffer.setLength(0) // used; the bar starts empty next time
+        if (pending.barText != null || pending.style == RewriteStyle.REPLY || pending.prompt != null) {
+            promptBuffer.setLength(0) // used; the bar starts empty next time
+        }
         dismissAiPanel()
         setStatus("Inserted - tap Undo to restore")
     }
@@ -1585,15 +1837,16 @@ class QuickTypeKeyboardService : InputMethodService() {
                 val heard = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
-                if (!heard.isNullOrBlank()) {
-                    // Add a leading space if dictation lands right after a word ("thanks!hello" -> "thanks! hello")
-                    val before = if (promptMode) promptBuffer.takeLast(1)
-                    else currentInputConnection?.getTextBeforeCursor(1, 0)
-                    val gap = if (!before.isNullOrEmpty() && !before[0].isWhitespace()) " " else ""
-                    commit("$gap$heard ")
-                    Prefs.recordMicSession(this@QuickTypeKeyboardService, heard)
-                }
                 hideVoicePanel()
+                if (!heard.isNullOrBlank()) {
+                    val req = if (Prefs.smartVoice(this@QuickTypeKeyboardService) && !promptMode && !isPasswordField) aiRequest() else null
+                    if (req == null) {
+                        insertDictation(heard)
+                        Prefs.recordMicSession(this@QuickTypeKeyboardService, heard)
+                    } else {
+                        cleanUpDictation(req, heard)
+                    }
+                }
             }
             override fun onError(error: Int) {
                 listening = false
@@ -1610,6 +1863,34 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
         showVoicePanel()
         sr.startListening(intent)
+    }
+
+    /** Puts dictated text in, with a space before it if it lands right after a word. */
+    private fun insertDictation(text: String) {
+        val before = if (promptMode) promptBuffer.takeLast(1)
+        else currentInputConnection?.getTextBeforeCursor(1, 0)
+        val gap = if (!before.isNullOrEmpty() && !before[0].isWhitespace()) " " else ""
+        commit("$gap$text ")
+    }
+
+    /** Smart voice cleanup: the AI tidies the dictation first; if that fails, it goes in as heard. */
+    private fun cleanUpDictation(req: AiClient.Request, heard: String) {
+        if (busy) return insertDictation(heard)
+        val gen = ++aiGen
+        val field = fieldKey()
+        setBusy(true)
+        setStatus("Cleaning up what you said…")
+        Thread {
+            val cleaned = runCatching { AiClient.cleanDictation(req, heard) }.getOrNull()?.takeIf { it.isNotBlank() }
+            main.post {
+                if (gen != aiGen) return@post
+                setBusy(false)
+                if (field != fieldKey()) return@post setStatus("You left the text field - dictation discarded")
+                insertDictation(cleaned ?: heard)
+                Prefs.recordMicSession(this@QuickTypeKeyboardService, heard, cleaned.orEmpty())
+                setStatus(if (cleaned == null) "Couldn't clean it up - inserted as heard" else "")
+            }
+        }.start()
     }
 
     private fun finishVoice() {
@@ -1676,6 +1957,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         const val REPEAT_DELAY_MS = 400L
         const val REPEAT_INTERVAL_MS = 50L
         const val DOUBLE_TAP_MS = 300L
+        /** An unknown word typed this many times is added to the user's words. */
+        const val LEARN_AFTER = 5
 
         /** Held-key accents, most common first (Hungarian ő/ű included). */
         val ACCENTS: Map<Char, List<String>> = mapOf(

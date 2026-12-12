@@ -46,6 +46,8 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
         fun backspace()
         /** Back to the letter keys. */
         fun closePanel()
+        /** Write an AI reply to this copied message. */
+        fun replyTo(text: String)
         fun sendSticker(file: File)
         /** Open the app to add stickers from the phone. */
         fun addStickers()
@@ -306,26 +308,28 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
         return root
     }
 
-    private class ClipHolder(val textView: TextView, val deleteBtn: ImageView)
+    private class ClipHolder(val textView: TextView, val replyBtn: ImageView, val pinBtn: ImageView, val deleteBtn: ImageView)
 
     private fun clipboardView(): View {
         val p = host.palette
         if (!Prefs.clipboardHistoryEnabled(context)) {
             return message("Clipboard history is off.\nTurn it on in QuickType → Keyboard Settings.")
         }
-        val items = Prefs.clipboardItems(context)
+        // Pinned clips first (kept forever), then the history.
+        val pinned = Prefs.pinnedClips(context)
+        val items = pinned + Prefs.clipboardItems(context)
         val root = LinearLayout(context).apply { orientation = VERTICAL }
         root.addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(4), dp(8), dp(2))
             addView(TextView(context).apply {
-                text = "Tap to paste · only kept on this phone"
+                text = "Tap to paste · 📌 keeps it · only on this phone"
                 setTextColor(p.kbMutedText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
             })
-            if (items.isNotEmpty()) addView(TextView(context).apply {
+            if (items.size > pinned.size) addView(TextView(context).apply {
                 text = "Clear all"
                 setTextColor(p.brandStart)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -371,30 +375,49 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
                             )
                             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
                         }
-                        val del = ImageView(context).apply {
-                            setImageResource(R.drawable.ic_close)
+                        fun iconButton(res: Int, desc: String) = ImageView(context).apply {
+                            setImageResource(res)
                             setColorFilter(p.kbMutedText)
-                            setPadding(dp(9), dp(9), dp(9), dp(9))
+                            setPadding(dp(8), dp(8), dp(8), dp(8))
                             background = ThemePalette.softCircle(Color.TRANSPARENT, p.kbKeyPressed)
-                            contentDescription = "Remove"
-                            layoutParams = LayoutParams(dp(36), dp(36)).apply { marginStart = dp(4) }
+                            contentDescription = desc
+                            layoutParams = LayoutParams(dp(34), dp(34)).apply { marginStart = dp(2) }
                         }
-                        holder = ClipHolder(tv, del)
+                        val reply = iconButton(R.drawable.ic_reply, "Write a reply to this")
+                        val pin = iconButton(R.drawable.ic_pin, "Pin")
+                        val del = iconButton(R.drawable.ic_close, "Remove")
+                        holder = ClipHolder(tv, reply, pin, del)
                         row = LinearLayout(context).apply {
                             orientation = HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
-                            setPadding(dp(8), dp(3), dp(8), dp(3))
+                            setPadding(dp(8), dp(3), dp(6), dp(3))
                             addView(tv)
+                            addView(reply)
+                            addView(pin)
                             addView(del)
                             tag = holder
                         }
                     }
                     val text = items[position]
+                    val isPinned = position < pinned.size
                     holder.textView.text = text.replace('\n', ' ')
                     holder.textView.setOnClickListener {
                         host.tapFeedback(it)
                         host.typeText(text)
                     }
+                    holder.replyBtn.setOnClickListener {
+                        host.tapFeedback(it)
+                        host.replyTo(text)
+                    }
+                    holder.pinBtn.setColorFilter(if (isPinned) p.brandStart else p.kbMutedText)
+                    holder.pinBtn.contentDescription = if (isPinned) "Unpin" else "Pin"
+                    holder.pinBtn.setOnClickListener {
+                        host.tapFeedback(it)
+                        if (isPinned) Prefs.unpinClip(context, text) else Prefs.pinClip(context, text)
+                        buildContent()
+                    }
+                    // Pinned clips are removed by unpinning first, so they can't go by accident.
+                    holder.deleteBtn.visibility = if (isPinned) View.INVISIBLE else View.VISIBLE
                     holder.deleteBtn.setOnClickListener {
                         host.tapFeedback(it)
                         Prefs.removeClipboardItem(context, text)

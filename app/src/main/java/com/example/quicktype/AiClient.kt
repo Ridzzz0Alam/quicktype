@@ -10,10 +10,49 @@ import java.net.URL
 enum class RewriteStyle(val label: String, val instruction: String) {
     POLISH("✨ Polish", "Improve clarity, grammar and flow while keeping the original tone."),
     TRANSLATE("🌐 Translate", ""), // instruction built from the chosen language in AiClient.rewrite
+    REPLY("💬 Reply", ""), // writes a reply to a copied message: AiClient.reply
     FORMAL("Formal", "Make it professional, clear and polite."),
     FRIENDLY("Friendly", "Make it warm, casual and friendly."),
     SHORTER("Shorter", "Make it as concise as possible without losing meaning."),
     FIX("Fix typos", "Only fix spelling, grammar and punctuation. Change nothing else."),
+    ELABORATE("Elaborate", "Expand it into fuller, natural sentences: add helpful detail, but no new facts."),
+    BULLETS("Bullets", "Turn it into a clean, short bullet list (one point per line, starting with \"• \")."),
+    EMOJIFY("Emojify", "Keep the words, and add a few fitting emoji where they feel natural."),
+    CONTINUE("Continue", "Return the text exactly as it is, followed by one or two sentences that naturally continue it."),
+    TONE("Tone check", ""), // describes how the text sounds instead of rewriting it: AiClient.toneCheck
+}
+
+/** A one-tap toolbar button the user made in the QuickType app: a label and what the AI should do. */
+data class CustomPrompt(val label: String, val instruction: String)
+
+/**
+ * The kind of app the user is typing in, worked out from its package name, so rewrites can
+ * fit it (a chat message isn't an email). Only the package name is used: nothing is read
+ * from the app.
+ */
+enum class AppKind(val hint: String) {
+    CHAT("It is a chat message: keep it natural and conversational, no email-style greeting or sign-off."),
+    EMAIL("It is an email: clear paragraphs are fine, and a greeting and sign-off if the text already has or needs them."),
+    WORK_CHAT("It is a work chat message: crisp, friendly and professional, no email-style greeting or sign-off."),
+    SOCIAL("It is a social media post or comment: short, natural and engaging."),
+    ;
+
+    companion object {
+        private val BY_PACKAGE = mapOf(
+            "com.whatsapp" to CHAT, "com.whatsapp.w4b" to CHAT, "org.telegram.messenger" to CHAT,
+            "org.thoughtcrime.securesms" to CHAT, "com.facebook.orca" to CHAT, "com.viber.voip" to CHAT,
+            "com.google.android.apps.messaging" to CHAT, "com.samsung.android.messaging" to CHAT,
+            "com.discord" to CHAT, "com.snapchat.android" to CHAT, "com.instagram.android" to CHAT,
+            "com.google.android.gm" to EMAIL, "com.microsoft.office.outlook" to EMAIL,
+            "com.samsung.android.email.provider" to EMAIL, "ch.protonmail.android" to EMAIL,
+            "com.yahoo.mobile.client.android.mail" to EMAIL, "com.fsck.k9" to EMAIL,
+            "com.Slack" to WORK_CHAT, "com.microsoft.teams" to WORK_CHAT, "com.google.android.apps.dynamite" to WORK_CHAT,
+            "com.linkedin.android" to SOCIAL, "com.twitter.android" to SOCIAL, "com.facebook.katana" to SOCIAL,
+            "com.reddit.frontpage" to SOCIAL, "com.zhiliaoapp.musically" to SOCIAL, "com.instagram.barcelona" to SOCIAL,
+        )
+
+        fun of(packageName: String?): AppKind? = packageName?.let { BY_PACKAGE[it] }
+    }
 }
 
 /** Languages offered by the Translate button: label shown on the keyboard -> name given to the AI. */
@@ -45,53 +84,120 @@ object AiClient {
     private const val OLLAMA_BASE = "https://ollama.com/api"
     private const val USER_AGENT = "QuickType-Android"
 
-    fun rewrite(
-        provider: Provider, apiKey: String, model: String, role: String,
-        style: RewriteStyle, text: String, translateTo: String = "English",
-    ): String {
-        val about = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
-        val system = if (style == RewriteStyle.TRANSLATE) {
-            "You translate text that someone typed on their phone keyboard into $translateTo." +
-                " Keep the meaning, tone and formatting. If it is already in $translateTo, just fix any mistakes." +
-                about +
-                " Reply with ONLY the translation - no quotes, no preamble, no explanation."
-        } else {
-            "You rewrite text that someone typed on their phone keyboard. " +
-                style.instruction + about +
-                " Keep the same language as the input and keep the meaning." +
-                " Reply with ONLY the rewritten text - no quotes, no preamble, no explanation."
-        }
+    /** Who is asking and for what: the same for every call made from one keyboard action. */
+    class Request(
+        val provider: Provider,
+        val apiKey: String,
+        val model: String,
+        val role: String,
+        /** The app being typed in, or null when unknown or when the user turned this off. */
+        val app: AppKind? = null,
+        /** Called on the network thread with the answer so far, as it streams in. */
+        val onPartial: ((String) -> Unit)? = null,
+    ) {
+        val about get() = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
+        val appHint get() = app?.let { " ${it.hint}" }.orEmpty()
+    }
 
-        return complete(provider, apiKey, model, system, text)
+    /** Rewrites [text] with a toolbar style, or with [instruction] for a custom button. */
+    fun rewrite(
+        req: Request, style: RewriteStyle?, text: String,
+        translateTo: String = "English", instruction: String? = null,
+    ): String {
+        val system = when (style) {
+            RewriteStyle.TRANSLATE ->
+                "You translate text that someone typed on their phone keyboard into $translateTo." +
+                    " Keep the meaning, tone and formatting. If it is already in $translateTo, just fix any mistakes." +
+                    req.about +
+                    " Reply with ONLY the translation - no quotes, no preamble, no explanation."
+            // Fixing typos must not change the style, so the app hint is left out.
+            RewriteStyle.FIX ->
+                "You rewrite text that someone typed on their phone keyboard. " + style.instruction + req.about +
+                    " Keep the same language as the input." +
+                    " Reply with ONLY the corrected text - no quotes, no preamble, no explanation."
+            else ->
+                "You rewrite text that someone typed on their phone keyboard. " +
+                    (instruction ?: style?.instruction.orEmpty()) + req.about + req.appHint +
+                    " Keep the same language as the input and keep the meaning." +
+                    " Reply with ONLY the rewritten text - no quotes, no preamble, no explanation."
+        }
+        return complete(req, system, text)
+    }
+
+    /** Says in a sentence or two how [text] is likely to come across, with one tip if needed. */
+    fun toneCheck(req: Request, text: String): String {
+        val system = "Someone typed this message on their phone and wants to know how it will come across" +
+            " before sending it." + req.about + req.appHint +
+            " In at most two short sentences, say how it sounds (for example friendly, blunt, formal, unclear)" +
+            " and, only if it could land badly, one concrete tip. Answer in the same language as the message." +
+            " No preamble."
+        return complete(req, system, text)
+    }
+
+    /**
+     * Writes a reply to [message] (copied from another app). [guide] is what the user wants to say,
+     * if they typed it; [draft] is what is already in their text box.
+     */
+    fun reply(req: Request, message: String, guide: String, draft: String): String {
+        val system = "You write a reply for someone on their phone. They copied the message they are answering." +
+            req.about + req.appHint +
+            " Reply in the same language as the message, sound like a real person and keep it short unless" +
+            " the message needs more. Reply with ONLY the reply text - no quotes, no preamble, no explanation."
+        val user = buildString {
+            append("Message I received:\n").append(message)
+            if (guide.isNotBlank()) append("\n\nWhat I want to say: ").append(guide)
+            if (draft.isNotBlank()) append("\n\nMy draft so far (improve it into the reply):\n").append(draft)
+        }
+        return complete(req, system, user)
+    }
+
+    /**
+     * Cleans up dictated text: fillers out, punctuation in, spoken corrections applied
+     * ("Tuesday, no wait, Wednesday" -> "Wednesday"). Never answers or adds anything.
+     */
+    fun cleanDictation(req: Request, spoken: String): String {
+        val system = "You clean up text that someone dictated with their voice on their phone." +
+            " Remove filler words (um, uh, like, you know) and false starts, add punctuation and capitals," +
+            " and apply spoken self-corrections (\"Tuesday, no wait, Wednesday\" becomes \"Wednesday\")." +
+            " Keep their words, meaning and language; do not answer it, summarise it or add anything." +
+            " Reply with ONLY the cleaned text."
+        return complete(req, system, spoken)
     }
 
     /**
      * A free-form prompt typed in the keyboard's "Type here…" bar.
      * With [text]: apply the instruction to it. Without: write new text from the prompt.
      */
-    fun prompt(
-        provider: Provider, apiKey: String, model: String, role: String,
-        instruction: String, text: String,
-    ): String {
-        val about = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
+    fun prompt(req: Request, instruction: String, text: String): String {
         val tail = " Reply with ONLY the text to put in their text box - no quotes, no preamble, no explanation."
         return if (text.isNotBlank()) {
             val system = "You edit text that someone typed on their phone keyboard by following their instruction." +
-                about + " Unless the instruction says otherwise, keep the same language as the text." + tail
-            complete(provider, apiKey, model, system, "Instruction: $instruction\n\nText:\n$text")
+                req.about + req.appHint + " Unless the instruction says otherwise, keep the same language as the text." + tail
+            complete(req, system, "Instruction: $instruction\n\nText:\n$text")
         } else {
             val system = "You write text for someone typing on their phone keyboard, following their request " +
-                "(for example a message, reply, or note)." + about + tail
-            complete(provider, apiKey, model, system, instruction)
+                "(for example a message, reply, or note)." + req.about + req.appHint + tail
+            complete(req, system, instruction)
         }
     }
 
-    private fun complete(provider: Provider, apiKey: String, model: String, system: String, user: String): String {
-        val out = when (provider) {
-            Provider.OLLAMA -> ollamaChat(apiKey, model, system, user)
-            Provider.ANTHROPIC -> anthropicMessage(apiKey, model, system, user)
+    private fun complete(req: Request, system: String, user: String): String {
+        val sink = req.onPartial
+        val emit: ((String) -> Unit)? = if (sink == null) null else { raw -> visible(raw)?.let(sink) }
+        val out = when (req.provider) {
+            Provider.OLLAMA -> ollamaChat(req.apiKey, req.model, system, user, emit)
+            Provider.ANTHROPIC -> anthropicMessage(req.apiKey, req.model, system, user, emit)
         }
         return cleanUp(out)
+    }
+
+    /** The part of a streaming answer that can be shown: reasoning in <think> tags is hidden. */
+    private fun visible(raw: String): String? {
+        val open = raw.lastIndexOf("<think>")
+        if (open >= 0 && raw.indexOf("</think>", open) < 0) {
+            return raw.substring(0, open).replace(Regex("(?s)<think>.*?</think>"), "").trim().ifEmpty { null }
+        }
+        return cleanUp(raw).ifEmpty { null }
     }
 
     /** Model names available on Ollama Cloud (the list is public; no key needed). */
@@ -103,10 +209,11 @@ object AiClient {
 
     // ---------------------------------------------------------------- providers
 
-    private fun ollamaChat(apiKey: String, model: String, system: String, text: String): String {
+    /** Ollama streams one JSON object per line: {"message":{"content":"..."},"done":false}. */
+    private fun ollamaChat(apiKey: String, model: String, system: String, text: String, emit: ((String) -> Unit)?): String {
         val body = JSONObject()
             .put("model", model)
-            .put("stream", false)
+            .put("stream", emit != null)
             // No reasoning step: faster replies. Models that can't turn it off use their lowest level.
             .put("think", false)
             .put(
@@ -114,25 +221,56 @@ object AiClient {
                     .put(JSONObject().put("role", "system").put("content", system))
                     .put(JSONObject().put("role", "user").put("content", text))
             )
-        val response = request(
-            "POST", "$OLLAMA_BASE/chat",
-            mapOf("Authorization" to "Bearer $apiKey"),
-            body,
-        )
-        return JSONObject(response).getJSONObject("message").optString("content")
+        val headers = mapOf("Authorization" to "Bearer $apiKey")
+        if (emit == null) {
+            val response = request("POST", "$OLLAMA_BASE/chat", headers, body)
+            return JSONObject(response).getJSONObject("message").optString("content")
+        }
+        val out = StringBuilder()
+        stream("POST", "$OLLAMA_BASE/chat", headers, body) { line ->
+            if (line.isBlank()) return@stream
+            val json = JSONObject(line)
+            json.optString("error").takeIf { it.isNotBlank() }?.let { throw IOException(it) }
+            val piece = json.optJSONObject("message")?.optString("content").orEmpty()
+            if (piece.isNotEmpty()) {
+                out.append(piece)
+                emit(out.toString())
+            }
+        }
+        return out.toString()
     }
 
-    private fun anthropicMessage(apiKey: String, model: String, system: String, text: String): String {
+    /**
+     * Anthropic streams server-sent events; the text comes in "content_block_delta" events
+     * as {"delta":{"type":"text_delta","text":"..."}}.
+     */
+    private fun anthropicMessage(apiKey: String, model: String, system: String, text: String, emit: ((String) -> Unit)?): String {
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", 1024)
             .put("system", system)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", text)))
-        val response = request(
-            "POST", ANTHROPIC_URL,
-            mapOf("x-api-key" to apiKey, "anthropic-version" to ANTHROPIC_VERSION),
-            body,
-        )
+        val headers = mapOf("x-api-key" to apiKey, "anthropic-version" to ANTHROPIC_VERSION)
+        if (emit != null) {
+            body.put("stream", true)
+            val out = StringBuilder()
+            stream("POST", ANTHROPIC_URL, headers, body) { line ->
+                if (!line.startsWith("data:")) return@stream
+                val json = runCatching { JSONObject(line.substring(5).trim()) }.getOrNull() ?: return@stream
+                when (json.optString("type")) {
+                    "content_block_delta" -> {
+                        val delta = json.optJSONObject("delta")
+                        if (delta?.optString("type") == "text_delta") {
+                            out.append(delta.optString("text"))
+                            emit(out.toString())
+                        }
+                    }
+                    "error" -> throw IOException(json.optJSONObject("error")?.optString("message") ?: "stream error")
+                }
+            }
+            return out.toString()
+        }
+        val response = request("POST", ANTHROPIC_URL, headers, body)
         val content = JSONObject(response).getJSONArray("content")
         val out = StringBuilder()
         for (i in 0 until content.length()) {
@@ -149,16 +287,7 @@ object AiClient {
         text.replace(Regex("(?s)<think>.*?</think>"), "").trim()
 
     private fun request(method: String, url: String, headers: Map<String, String>, body: JSONObject?): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 15_000
-            readTimeout = 60_000
-            setRequestProperty("content-type", "application/json")
-            // ollama.com rejects Android's default "Dalvik/..." user agent with a 403 page.
-            setRequestProperty("User-Agent", USER_AGENT)
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            doOutput = body != null
-        }
+        val conn = open(method, url, headers, body)
         try {
             body?.let { b -> conn.outputStream.use { it.write(b.toString().toByteArray(Charsets.UTF_8)) } }
             val code = conn.responseCode
@@ -170,6 +299,39 @@ object AiClient {
             conn.disconnect()
         }
     }
+
+    /** Like [request], but hands each line of the answer to [onLine] as it arrives. */
+    private fun stream(
+        method: String, url: String, headers: Map<String, String>, body: JSONObject,
+        onLine: (String) -> Unit,
+    ) {
+        val conn = open(method, url, headers, body)
+        try {
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val response = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                throw IOException("HTTP $code: ${errorMessage(response)}")
+            }
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) onLine(reader.readLine() ?: break)
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun open(method: String, url: String, headers: Map<String, String>, body: JSONObject?): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15_000
+            readTimeout = 60_000
+            setRequestProperty("content-type", "application/json")
+            // ollama.com rejects Android's default "Dalvik/..." user agent with a 403 page.
+            setRequestProperty("User-Agent", USER_AGENT)
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            doOutput = body != null
+        }
 
     /** Anthropic: {"error":{"message":...}}  Ollama: {"error":"..."} */
     private fun errorMessage(response: String): String = runCatching {

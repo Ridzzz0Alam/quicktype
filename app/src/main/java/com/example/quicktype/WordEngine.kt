@@ -35,7 +35,7 @@ class WordEngine(context: Context) {
     @Volatile var ready = false
         private set
 
-    /** Words the user kept (e.g. undid a correction): never corrected, also suggested. */
+    /** The user's own words (kept after a correction, or typed often): never corrected, also suggested. */
     private val learned = ConcurrentSkipListSet<String>()
 
     init {
@@ -165,7 +165,9 @@ class WordEngine(context: Context) {
             scanned++
         }
         learned.subSet(prefix, true, prefix + '￿', true).forEach { w ->
-            if (w.length > prefix.length) insertTop(top, Cand(w, LEARNED_SCORE - COMPLETION_PENALTY))
+            if (w.length > prefix.length) {
+                insertTop(top, Cand(w, LEARNED_SCORE - COMPLETION_PENALTY - (w.length - prefix.length) * 6))
+            }
         }
         return top
     }
@@ -182,15 +184,17 @@ class WordEngine(context: Context) {
     private fun corrections(key: String, deep: Boolean): List<Pair<Cand, Int>> {
         val best = HashMap<String, Int>() // word key -> lowest cost
         val firstEdits = HashMap<String, Int>()
-        forEachEdit(key) { v, cost ->
+        forEachEdit(key, MAX_TOTAL_COST) { v, cost ->
             val prev = firstEdits[v]
             if (prev == null || cost < prev) firstEdits[v] = cost
         }
         for ((v, cost) in firstEdits) if (isCandidate(v)) best.merge(v, cost, ::minOf)
         if (deep && key.length >= 4) {
             for ((v1, c1) in firstEdits) {
-                if (c1 + SECOND_EDIT_PENALTY > MAX_TOTAL_COST) continue
-                forEachEdit(v1) { v2, c2 ->
+                // Only build second edits that can still fit the budget: that keeps this fast.
+                val budget = MAX_TOTAL_COST - SECOND_EDIT_PENALTY - c1
+                if (budget < 0) continue
+                forEachEdit(v1, budget) { v2, c2 ->
                     val total = c1 + c2 + SECOND_EDIT_PENALTY
                     if (total <= MAX_TOTAL_COST && v2 != key && isCandidate(v2)) best.merge(v2, total, ::minOf)
                 }
@@ -211,9 +215,10 @@ class WordEngine(context: Context) {
     /**
      * Every string one typing mistake away from [w], with how likely that mistake is (lower
      * cost = more likely). Hitting a neighbouring key, swapping two letters or missing an
-     * apostrophe are cheap; random letters are expensive.
+     * apostrophe are cheap; random letters are expensive. Edits costing more than [maxCost]
+     * are skipped before their string is built.
      */
-    private inline fun forEachEdit(w: String, emit: (String, Int) -> Unit) {
+    private inline fun forEachEdit(w: String, maxCost: Int, emit: (String, Int) -> Unit) {
         val n = w.length
         for (i in 0 until n) {
             // The user typed an extra letter at i.
@@ -224,18 +229,20 @@ class WordEngine(context: Context) {
                 else -> 180
             }
             if (i == 0) cost += FIRST_LETTER_PENALTY
-            emit(w.removeRange(i, i + 1), cost)
+            if (cost <= maxCost) emit(w.removeRange(i, i + 1), cost)
         }
-        for (i in 0 until n - 1) {
-            if (w[i] == w[i + 1]) continue
-            val chars = w.toCharArray()
-            chars[i] = w[i + 1]
-            chars[i + 1] = w[i]
-            emit(String(chars), 120)
+        if (TRANSPOSE_COST <= maxCost) {
+            for (i in 0 until n - 1) {
+                if (w[i] == w[i + 1]) continue
+                val chars = w.toCharArray()
+                chars[i] = w[i + 1]
+                chars[i + 1] = w[i]
+                emit(String(chars), TRANSPOSE_COST)
+            }
         }
+        val chars = w.toCharArray()
         for (i in 0 until n) {
             val orig = w[i]
-            val chars = w.toCharArray()
             for (c in 'a'..'z') {
                 if (c == orig) continue
                 var cost = when {
@@ -244,19 +251,20 @@ class WordEngine(context: Context) {
                     else -> 250
                 }
                 if (i == 0) cost += FIRST_LETTER_PENALTY
+                if (cost > maxCost) continue
                 chars[i] = c
                 emit(String(chars), cost)
             }
+            chars[i] = orig
         }
+        val apostrophe = '\'' !in w
         for (i in 0..n) {
-            val head = w.substring(0, i)
-            val tail = w.substring(i)
             for (c in 'a'..'z') {
                 var cost = if ((i > 0 && w[i - 1] == c) || (i < n && w[i] == c)) 110 else 170
                 if (i == 0) cost += FIRST_LETTER_PENALTY
-                emit(head + c + tail, cost)
+                if (cost <= maxCost) emit(w.substring(0, i) + c + w.substring(i), cost)
             }
-            if (i in 1 until n && '\'' !in w) emit("$head'$tail", 0) // dont -> don't
+            if (apostrophe && i in 1 until n) emit(w.substring(0, i) + "'" + w.substring(i), 0) // dont -> don't
         }
     }
 
@@ -266,9 +274,11 @@ class WordEngine(context: Context) {
         private const val MAX_SUGGESTIONS = 4
         private const val MAX_PREFIX_SCAN = 25_000
         private const val COMPLETION_PENALTY = 40
-        private const val LEARNED_SCORE = 560
+        /** Words the user typed often or kept: ranked like common dictionary words. */
+        private const val LEARNED_SCORE = 820
         private const val FIRST_LETTER_PENALTY = 50
         private const val SECOND_EDIT_PENALTY = 80
+        private const val TRANSPOSE_COST = 120
         private const val MAX_TOTAL_COST = 300
         private const val APOSTROPHE_BONUS = 300
         /** Rare words ("lug") are suggested but never put in automatically. */

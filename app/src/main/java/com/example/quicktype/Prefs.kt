@@ -11,6 +11,12 @@ enum class KeyStyle(val label: String) {
     BACKLIT("Backlit"),
 }
 
+/** One-handed keyboard: which side the keys sit on. */
+enum class OneHanded { OFF, LEFT, RIGHT }
+
+/** A text shortcut: typing ";[key]" and space puts in [text]. */
+data class Snippet(val key: String, val text: String)
+
 /** App & keyboard appearance mode. */
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
@@ -46,6 +52,8 @@ object Prefs {
     private const val KEY_AUTOCORRECT = "autocorrect"
     private const val KEY_SUGGESTIONS = "word_suggestions"
     private const val KEY_LEARNED = "learned_words"
+    private const val COUNTS_FILE = "quicktype_word_counts"
+    private const val MAX_COUNTED_WORDS = 2000
     private const val KEY_CLIP_ITEMS = "clipboard_history"
     private const val KEY_RECENT_EMOJI = "recent_emoji"
     private const val MAX_CLIPS = 25
@@ -53,6 +61,14 @@ object Prefs {
     private const val MAX_RECENT_EMOJI = 32
     private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
     private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_APP_AWARE = "app_aware_tone"
+    private const val KEY_SMART_VOICE = "smart_voice_cleanup"
+    private const val KEY_CUSTOM_PROMPTS = "custom_prompts"
+    private const val KEY_SNIPPETS = "text_snippets"
+    private const val KEY_PINNED_CLIPS = "pinned_clips"
+    private const val KEY_KB_HEIGHT = "keyboard_height"
+    private const val KEY_ONE_HANDED = "one_handed"
+    private const val MAX_PINNED = 20
 
     private const val KEY_STAT_PROMPTS = "stat_prompts_used"
     private const val KEY_STAT_REWRITES = "stat_ai_rewrites"
@@ -136,12 +152,35 @@ object Prefs {
     fun learnedWords(ctx: Context): Set<String> = sp(ctx).getStringSet(KEY_LEARNED, null).orEmpty()
 
     fun addLearnedWord(ctx: Context, word: String) {
+        val key = word.lowercase()
+        counts(ctx).edit().remove(key).apply()
         val updated = learnedWords(ctx).toMutableSet()
-        if (!updated.add(word.lowercase())) return
+        if (!updated.add(key)) return
         sp(ctx).edit().putStringSet(KEY_LEARNED, updated).apply()
     }
 
-    fun clearLearnedWords(ctx: Context) = sp(ctx).edit().remove(KEY_LEARNED).apply()
+    fun clearLearnedWords(ctx: Context) {
+        sp(ctx).edit().remove(KEY_LEARNED).apply()
+        counts(ctx).edit().clear().apply()
+    }
+
+    /** How often each unknown word was typed, kept in its own small file. */
+    private fun counts(ctx: Context) = ctx.getSharedPreferences(COUNTS_FILE, Context.MODE_PRIVATE)
+
+    /** Counts one more use of the unknown [word] and returns its total. */
+    fun countTypedWord(ctx: Context, word: String): Int {
+        val key = word.lowercase()
+        val c = counts(ctx)
+        val n = c.getInt(key, 0) + 1
+        val edit = c.edit()
+        if (n == 1) {
+            // Keep the file small: one-off typos and rare words are forgotten first.
+            val all = c.all
+            if (all.size >= MAX_COUNTED_WORDS) all.forEach { (k, v) -> if ((v as? Int ?: 0) <= 2) edit.remove(k) }
+        }
+        edit.putInt(key, n).apply()
+        return n
+    }
 
     // ---- clipboard history (kept only on the phone)
 
@@ -167,6 +206,75 @@ object Prefs {
         writeList(ctx, KEY_CLIP_ITEMS, clipboardItems(ctx).filter { it != text })
 
     fun clearClipboardItems(ctx: Context) = sp(ctx).edit().remove(KEY_CLIP_ITEMS).apply()
+
+    /** Pinned clips stay at the top of Clipboard and are never cleared or trimmed. Newest first. */
+    fun pinnedClips(ctx: Context): List<String> = readList(ctx, KEY_PINNED_CLIPS)
+
+    fun pinClip(ctx: Context, text: String) {
+        val list = pinnedClips(ctx).filter { it != text }.toMutableList()
+        list.add(0, text.take(MAX_CLIP_CHARS))
+        writeList(ctx, KEY_PINNED_CLIPS, list.take(MAX_PINNED))
+        writeList(ctx, KEY_CLIP_ITEMS, clipboardItems(ctx).filter { it != text })
+    }
+
+    /** Unpinning puts the text back in the normal history. */
+    fun unpinClip(ctx: Context, text: String) {
+        writeList(ctx, KEY_PINNED_CLIPS, pinnedClips(ctx).filter { it != text })
+        addClipboardItem(ctx, text)
+    }
+
+    // ---- AI extras
+
+    /** Rewrites fit the app being typed in (chat, email, work chat, social). */
+    fun appAwareTone(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_APP_AWARE, true)
+
+    fun setAppAwareTone(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean(KEY_APP_AWARE, on).apply()
+
+    /** Dictation is cleaned up by the AI (fillers, punctuation, "no wait") before it goes in. */
+    fun smartVoice(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SMART_VOICE, true)
+
+    fun setSmartVoice(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean(KEY_SMART_VOICE, on).apply()
+
+    /** The user's own toolbar buttons, in toolbar order. */
+    fun customPrompts(ctx: Context): List<CustomPrompt> = readPairs(ctx, KEY_CUSTOM_PROMPTS, "label", "instruction")
+        .map { (a, b) -> CustomPrompt(a, b) }
+
+    fun setCustomPrompts(ctx: Context, list: List<CustomPrompt>) =
+        writePairs(ctx, KEY_CUSTOM_PROMPTS, "label", "instruction", list.map { it.label to it.instruction })
+
+    /** Text shortcuts, keys stored lowercase without the ";". */
+    fun snippets(ctx: Context): List<Snippet> = readPairs(ctx, KEY_SNIPPETS, "key", "text")
+        .map { (a, b) -> Snippet(a, b) }
+
+    fun setSnippets(ctx: Context, list: List<Snippet>) =
+        writePairs(ctx, KEY_SNIPPETS, "key", "text", list.map { it.key.lowercase() to it.text })
+
+    private fun readPairs(ctx: Context, key: String, a: String, b: String): List<Pair<String, String>> {
+        val raw = sp(ctx).getString(key, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { arr.getJSONObject(it).let { o -> o.getString(a) to o.getString(b) } }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writePairs(ctx: Context, key: String, a: String, b: String, list: List<Pair<String, String>>) {
+        val arr = JSONArray()
+        list.forEach { (x, y) -> arr.put(JSONObject().put(a, x).put(b, y)) }
+        sp(ctx).edit().putString(key, arr.toString()).apply()
+    }
+
+    // ---- keyboard size
+
+    /** Key height in percent of normal (80..130). */
+    fun keyboardHeight(ctx: Context): Int = sp(ctx).getInt(KEY_KB_HEIGHT, 100)
+
+    fun setKeyboardHeight(ctx: Context, percent: Int) =
+        sp(ctx).edit().putInt(KEY_KB_HEIGHT, percent.coerceIn(80, 130)).apply()
+
+    fun oneHanded(ctx: Context): OneHanded =
+        runCatching { OneHanded.valueOf(sp(ctx).getString(KEY_ONE_HANDED, "") ?: "") }.getOrDefault(OneHanded.OFF)
+
+    fun setOneHanded(ctx: Context, mode: OneHanded) = sp(ctx).edit().putString(KEY_ONE_HANDED, mode.name).apply()
 
     // ---- recently used emoji
 
