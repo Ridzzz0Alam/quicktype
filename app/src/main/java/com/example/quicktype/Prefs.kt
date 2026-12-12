@@ -96,6 +96,18 @@ object Prefs {
     fun role(ctx: Context): String = sp(ctx).getString(KEY_ROLE, "") ?: ""
 
     private fun translateModelName(p: Provider) = "translate_model_${p.name.lowercase()}"
+    private const val KEY_TRANSLATE_PROVIDER = "translate_provider"
+
+    /** The provider Translate uses; null means the main provider. */
+    fun translateProvider(ctx: Context): Provider? =
+        runCatching { Provider.valueOf(sp(ctx).getString(KEY_TRANSLATE_PROVIDER, "") ?: "") }.getOrNull()
+
+    fun setTranslateProvider(ctx: Context, p: Provider?) =
+        sp(ctx).edit().putString(KEY_TRANSLATE_PROVIDER, p?.name ?: "").apply()
+
+    /** Saves one provider's API key without changing which provider is in use. */
+    fun setApiKey(ctx: Context, p: Provider, key: String) =
+        sp(ctx).edit().putString(keyName(p), key.trim()).apply()
 
     /** The model used only by Translate; blank means Translate uses the main model. */
     fun translateModel(ctx: Context, p: Provider = provider(ctx)): String =

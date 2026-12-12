@@ -546,7 +546,7 @@ class SettingsActivity : Activity() {
         lateinit var anthropicModelBox: LinearLayout
         lateinit var anthropicModelInput: EditText
         lateinit var testStatusText: TextView
-        lateinit var translateModelValue: TextView
+        var refreshTranslation: () -> Unit = {}
 
         val providerCards = mutableListOf<Triple<Provider, LinearLayout, ImageView>>()
         fun currentModelText(): String = if (selectedProvider.listsModels) {
@@ -588,7 +588,7 @@ class SettingsActivity : Activity() {
                 ollamaModelRow.visibility = View.GONE
                 anthropicModelBox.visibility = View.VISIBLE
             }
-            translateModelValue.text = Prefs.translateModel(this, prov).ifBlank { SAME_AS_MAIN_MODEL }
+            refreshTranslation()
             testStatusText.visibility = View.GONE
             refreshProviderCards()
         }
@@ -760,8 +760,8 @@ class SettingsActivity : Activity() {
         }
         connCard.addView(anthropicModelBox)
 
-        // Translate can use its own model: bigger models translate less common languages better.
-        translateModelValue = TextView(this).apply {
+        // TRANSLATE: Translate can use its own provider, key and model (built here, shown after CONNECTION).
+        fun valueText() = TextView(this).apply {
             setTextColor(p.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
@@ -772,16 +772,7 @@ class SettingsActivity : Activity() {
                 marginStart = dp(12); marginEnd = dp(4)
             }
         }
-        fun pickTranslateModel(names: List<String>) {
-            val prov = selectedProvider
-            val current = Prefs.translateModel(this, prov).ifBlank { SAME_AS_MAIN_MODEL }
-            showModelPickerSheet(listOf(SAME_AS_MAIN_MODEL) + names, current, title = "Translation model") { picked ->
-                val model = if (picked == SAME_AS_MAIN_MODEL) "" else picked
-                Prefs.setTranslateModel(this, prov, model)
-                translateModelValue.text = model.ifBlank { SAME_AS_MAIN_MODEL }
-            }
-        }
-        val translateModelRow = LinearLayout(this).apply {
+        fun navRow(label: String, value: TextView, topMarginDp: Int) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
@@ -792,50 +783,171 @@ class SettingsActivity : Activity() {
             setPadding(dp(14), dp(12), dp(10), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(topMarginDp) }
             addView(TextView(this@SettingsActivity).apply {
-                text = "Translation model"
+                text = label
                 setTextColor(p.textPrimary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.DEFAULT_BOLD
             })
-            addView(translateModelValue)
+            addView(value)
             addView(ImageView(this@SettingsActivity).apply {
                 setImageResource(R.drawable.ic_chevron_right)
                 setColorFilter(p.textMuted)
                 layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
             })
+        }
+        val translateCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            setPadding(dp(14), dp(12), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        val tProviderValue = valueText()
+        val tModelValue = valueText()
+        /** The provider Translate uses right now: its own choice, or the card picked above. */
+        fun translateTarget(): Provider = Prefs.translateProvider(this) ?: selectedProvider
+        fun translateUsesMain(): Boolean = Prefs.translateProvider(this).let { it == null || it == selectedProvider }
+        /** First option in the model list: blank translate model, i.e. the provider's usual model. */
+        fun defaultModelOption(): String = if (translateUsesMain()) SAME_AS_MAIN_MODEL
+            else "$DEFAULT_PREFIX (${Prefs.model(this, translateTarget())})"
+
+        val tKeyLabel = TextView(this).apply {
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12); bottomMargin = dp(6) }
+        }
+        var loadingKey = false
+        val tKeyInput = EditText(this).apply {
+            isSingleLine = true
+            background = null
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(p.textPrimary)
+            setHintTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(14), dp(11), dp(6), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    if (loadingKey) return
+                    val tp = Prefs.translateProvider(this@SettingsActivity) ?: return
+                    val key = e?.toString().orEmpty().trim()
+                    // Saved straight away; keep the provider card's draft in step so Save can't undo it.
+                    Prefs.setApiKey(this@SettingsActivity, tp, key)
+                    drafts[tp] = key to (drafts[tp]?.second ?: Prefs.model(this@SettingsActivity, tp))
+                }
+            })
+        }
+        val tPaste = TextView(this).apply {
+            text = "Paste"
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 8f,
+            )
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                    ?.coerceToText(this@SettingsActivity)?.toString()?.trim()
+                if (!clip.isNullOrEmpty()) {
+                    tKeyInput.setText(clip)
+                    tKeyInput.setSelection(clip.length)
+                } else {
+                    Toast.makeText(this@SettingsActivity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val tKeyFrame = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(tKeyInput)
+            addView(tPaste)
+        }
+        applyFocusBorder(tKeyFrame, tKeyInput)
+
+        refreshTranslation = {
+            val chosen = Prefs.translateProvider(this)
+            tProviderValue.text = chosen?.label ?: SAME_AS_MAIN_PROVIDER
+            val target = translateTarget()
+            tModelValue.text = Prefs.translateModel(this, target).ifBlank { defaultModelOption() }
+            val ownKey = !translateUsesMain()
+            tKeyLabel.visibility = if (ownKey) View.VISIBLE else View.GONE
+            tKeyFrame.visibility = if (ownKey) View.VISIBLE else View.GONE
+            if (ownKey) {
+                tKeyLabel.text = "${target.label} API key (used only for Translate)"
+                tKeyInput.hint = target.keyHint
+                loadingKey = true
+                tKeyInput.setText(Prefs.apiKey(this, target))
+                loadingKey = false
+            }
+        }
+
+        translateCard.addView(navRow("Provider", tProviderValue, 0).apply {
+            setOnClickListener {
+                val options = listOf(SAME_AS_MAIN_PROVIDER) + Provider.values().map { it.label }
+                val current = Prefs.translateProvider(this@SettingsActivity)?.label ?: SAME_AS_MAIN_PROVIDER
+                showModelPickerSheet(
+                    options, current, title = "Translate with",
+                    subtitle = "Your other AI buttons keep using the provider above", allowCustom = false,
+                ) { picked ->
+                    Prefs.setTranslateProvider(this@SettingsActivity, Provider.values().firstOrNull { it.label == picked })
+                    refreshTranslation()
+                }
+            }
+        })
+        fun pickTranslateModel(target: Provider, names: List<String>) {
+            val first = defaultModelOption()
+            val current = Prefs.translateModel(this, target).ifBlank { first }
+            showModelPickerSheet(listOf(first) + names, current, title = "${target.label} translation model") { picked ->
+                Prefs.setTranslateModel(this, target, if (picked == first) "" else picked)
+                refreshTranslation()
+            }
+        }
+        translateCard.addView(navRow("Model", tModelValue, 10).apply {
             setOnClickListener { rowView ->
-                if (selectedProvider == Provider.ANTHROPIC) {
-                    pickTranslateModel(CLAUDE_MODELS)
+                val target = translateTarget()
+                if (!target.listsModels) {
+                    pickTranslateModel(target, CLAUDE_MODELS)
                     return@setOnClickListener
                 }
+                val key = if (translateUsesMain()) apiKeyInput.text.toString() else tKeyInput.text.toString()
                 rowView.isEnabled = false
-                val prev = translateModelValue.text
-                translateModelValue.text = "Loading…"
-                val prov = selectedProvider
-                val key = apiKeyInput.text.toString()
+                val prev = tModelValue.text
+                tModelValue.text = "Loading…"
                 Thread {
-                    val result = runCatching { AiClient.listModels(prov, key) }
+                    val result = runCatching { AiClient.listModels(target, key) }
                     runOnUiThread {
                         rowView.isEnabled = true
-                        translateModelValue.text = prev
+                        tModelValue.text = prev
                         if (isFinishing || isDestroyed) return@runOnUiThread
-                        result.onSuccess { names -> pickTranslateModel(names) }.onFailure { e ->
+                        result.onSuccess { names -> pickTranslateModel(target, names) }.onFailure { e ->
                             Toast.makeText(this@SettingsActivity, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
                         }
                     }
                 }.start()
             }
-        }
-        connCard.addView(translateModelRow)
-        connCard.addView(TextView(this).apply {
-            text = "Only Translate uses this. A larger model translates less common languages more accurately, but replies more slowly."
+        })
+        translateCard.addView(tKeyLabel)
+        translateCard.addView(tKeyFrame)
+        translateCard.addView(TextView(this).apply {
+            text = "Translate can use a different provider and model from your other AI buttons. " +
+                "A larger model translates less common languages more accurately, but replies more slowly."
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(6) }
+            ).apply { topMargin = dp(10) }
         })
 
         // API key label + masked input + eye toggle + paste
@@ -923,6 +1035,12 @@ class SettingsActivity : Activity() {
 
         // 3. WRITING PERSONA: "About you" + quick-tap chips
         sheet.addView(connCard)
+        sheet.addView(sheetSectionTitle("TRANSLATE", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(20) }
+        })
+        sheet.addView(translateCard)
         sheet.addView(sheetSectionTitle("WRITING PERSONA", p).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1175,7 +1293,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun showModelPickerSheet(
-        names: List<String>, current: String, title: String = "Ollama Cloud Models", onSelect: (String) -> Unit,
+        names: List<String>, current: String, title: String = "Ollama Cloud Models",
+        subtitle: String? = null, allowCustom: Boolean = true, onSelect: (String) -> Unit,
     ) {
         val p = palette
         val dialog = createBottomSheetDialog()
@@ -1197,7 +1316,7 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(10) }
         })
         sheet.addView(TextView(this).apply {
-            text = "${names.count { it != SAME_AS_MAIN_MODEL }} available models · or type a custom name"
+            text = subtitle ?: "${names.count { it != SAME_AS_MAIN_MODEL && !it.startsWith(DEFAULT_PREFIX) }} available models · or type a custom name"
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
@@ -1218,7 +1337,7 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
         }
-        sheet.addView(searchBox)
+        if (allowCustom) sheet.addView(searchBox)
 
         val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val listScroll = MaxHeightScrollView(this, (resources.displayMetrics.heightPixels * 0.52f).toInt()).apply {
@@ -1232,7 +1351,7 @@ class SettingsActivity : Activity() {
             val trimmed = query.trim()
             val q = trimmed.lowercase()
             val filtered = if (q.isEmpty()) names else names.filter { it.lowercase().contains(q) }
-            if (trimmed.isNotEmpty() && names.none { it.equals(trimmed, ignoreCase = true) }) {
+            if (allowCustom && trimmed.isNotEmpty() && names.none { it.equals(trimmed, ignoreCase = true) }) {
                 listContainer.addView(TextView(this).apply {
                     text = "Use custom model \"$trimmed\""
                     setTextColor(p.brandStart)
@@ -2471,6 +2590,8 @@ class SettingsActivity : Activity() {
         private const val REQ_MIC = 1
         private const val REQ_STICKERS = 2
         private const val SAME_AS_MAIN_MODEL = "Same as main model"
+        private const val SAME_AS_MAIN_PROVIDER = "Same as main provider"
+        private const val DEFAULT_PREFIX = "Default"
         /** Claude models offered for Translate when the provider is Anthropic. */
         private val CLAUDE_MODELS = listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
     }

@@ -1382,7 +1382,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         val app = if (Prefs.appAwareTone(this)) AppKind.of(currentInputEditorInfo?.packageName) else null
         return AiClient.Request(
             provider, apiKey, Prefs.model(this, provider), Prefs.role(this), app, onPartial,
-            translateModel = Prefs.translateModel(this, provider),
+            translation = Prefs.translateProvider(this).let { chosen ->
+                val tp = chosen ?: provider
+                AiClient.Target(
+                    tp, Prefs.apiKey(this, tp), Prefs.translateModel(this, tp).ifBlank { Prefs.model(this, tp) },
+                )
+            },
         )
     }
 

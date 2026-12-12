@@ -114,6 +114,9 @@ object AiClient {
     private const val OLLAMA_BASE = "https://ollama.com/api"
     private const val USER_AGENT = "QuickType-Android"
 
+    /** A provider, key and model to send a request to. */
+    class Target(val provider: Provider, val apiKey: String, val model: String)
+
     /** Who is asking and for what: the same for every call made from one keyboard action. */
     class Request(
         val provider: Provider,
@@ -124,13 +127,16 @@ object AiClient {
         val app: AppKind? = null,
         /** Called on the network thread with the answer so far, as it streams in. */
         val onPartial: ((String) -> Unit)? = null,
-        /** A separate model for Translate (for example a larger, more multilingual one); blank = [model]. */
-        val translateModel: String = "",
+        /** Where Translate goes, when it differs from the main provider or model; null = same as above. */
+        val translation: Target? = null,
     ) {
-        /** This request with the Translate model in place of the main one. */
-        fun forTranslation(): Request =
-            if (translateModel.isBlank() || translateModel == model) this
-            else Request(provider, apiKey, translateModel, role, app, onPartial)
+        /** This request sent to the Translate provider and model instead of the main ones. */
+        fun forTranslation(): Request {
+            val t = translation ?: return this
+            if (t.apiKey.isBlank()) throw IOException("Add your ${t.provider.label} API key for Translate in AI settings")
+            if (t.provider == provider && t.apiKey == apiKey && t.model == model) return this
+            return Request(t.provider, t.apiKey, t.model, role, app, onPartial)
+        }
 
         val about get() = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
         val appHint get() = app?.let { " ${it.hint}" }.orEmpty()
