@@ -546,6 +546,7 @@ class SettingsActivity : Activity() {
         lateinit var anthropicModelBox: LinearLayout
         lateinit var anthropicModelInput: EditText
         lateinit var testStatusText: TextView
+        lateinit var translateModelValue: TextView
 
         val providerCards = mutableListOf<Triple<Provider, LinearLayout, ImageView>>()
         fun currentModelText(): String = if (selectedProvider == Provider.OLLAMA) {
@@ -587,6 +588,7 @@ class SettingsActivity : Activity() {
                 ollamaModelRow.visibility = View.GONE
                 anthropicModelBox.visibility = View.VISIBLE
             }
+            translateModelValue.text = Prefs.translateModel(this, prov).ifBlank { SAME_AS_MAIN_MODEL }
             testStatusText.visibility = View.GONE
             refreshProviderCards()
         }
@@ -748,6 +750,82 @@ class SettingsActivity : Activity() {
             addView(inputFrame)
         }
         connCard.addView(anthropicModelBox)
+
+        // Translate can use its own model: bigger models translate less common languages better.
+        translateModelValue = TextView(this).apply {
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(12); marginEnd = dp(4)
+            }
+        }
+        fun pickTranslateModel(names: List<String>) {
+            val prov = selectedProvider
+            val current = Prefs.translateModel(this, prov).ifBlank { SAME_AS_MAIN_MODEL }
+            showModelPickerSheet(listOf(SAME_AS_MAIN_MODEL) + names, current, title = "Translation model") { picked ->
+                val model = if (picked == SAME_AS_MAIN_MODEL) "" else picked
+                Prefs.setTranslateModel(this, prov, model)
+                translateModelValue.text = model.ifBlank { SAME_AS_MAIN_MODEL }
+            }
+        }
+        val translateModelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = p.inputBg, pressedFill = p.pillBg, stroke = p.cardBorder, radiusDp = 12f,
+            )
+            setPadding(dp(14), dp(12), dp(10), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10) }
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Translation model"
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(translateModelValue)
+            addView(ImageView(this@SettingsActivity).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                setColorFilter(p.textMuted)
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+            })
+            setOnClickListener { rowView ->
+                if (selectedProvider == Provider.ANTHROPIC) {
+                    pickTranslateModel(CLAUDE_MODELS)
+                    return@setOnClickListener
+                }
+                rowView.isEnabled = false
+                val prev = translateModelValue.text
+                translateModelValue.text = "Loading…"
+                Thread {
+                    val result = runCatching { AiClient.listOllamaModels() }
+                    runOnUiThread {
+                        rowView.isEnabled = true
+                        translateModelValue.text = prev
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        result.onSuccess { names -> pickTranslateModel(names) }.onFailure { e ->
+                            Toast.makeText(this@SettingsActivity, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            }
+        }
+        connCard.addView(translateModelRow)
+        connCard.addView(TextView(this).apply {
+            text = "Only Translate uses this. A larger model translates less common languages more accurately, but replies more slowly."
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6) }
+        })
 
         // API key label + masked input + eye toggle + paste
         keyLabelView = TextView(this).apply {
@@ -1085,7 +1163,9 @@ class SettingsActivity : Activity() {
         dialog.show()
     }
 
-    private fun showModelPickerSheet(names: List<String>, current: String, onSelect: (String) -> Unit) {
+    private fun showModelPickerSheet(
+        names: List<String>, current: String, title: String = "Ollama Cloud Models", onSelect: (String) -> Unit,
+    ) {
         val p = palette
         val dialog = createBottomSheetDialog()
 
@@ -1096,7 +1176,7 @@ class SettingsActivity : Activity() {
         }
         sheet.addView(dragHandle(p))
         sheet.addView(TextView(this).apply {
-            text = "Ollama Cloud Models"
+            text = title
             setTextColor(p.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             typeface = Typeface.DEFAULT_BOLD
@@ -1106,7 +1186,7 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(10) }
         })
         sheet.addView(TextView(this).apply {
-            text = "${names.size} available models · or type a custom name"
+            text = "${names.count { it != SAME_AS_MAIN_MODEL }} available models · or type a custom name"
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
@@ -2379,6 +2459,9 @@ class SettingsActivity : Activity() {
         const val EXTRA_ADD_STICKERS = "add_stickers"
         private const val REQ_MIC = 1
         private const val REQ_STICKERS = 2
+        private const val SAME_AS_MAIN_MODEL = "Same as main model"
+        /** Claude models offered for Translate when the provider is Anthropic. */
+        private val CLAUDE_MODELS = listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
     }
 
     // ---------------------------------------------------------------- stickers & GIFs

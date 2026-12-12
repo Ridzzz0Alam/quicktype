@@ -95,6 +95,15 @@ object Prefs {
 
     fun role(ctx: Context): String = sp(ctx).getString(KEY_ROLE, "") ?: ""
 
+    private fun translateModelName(p: Provider) = "translate_model_${p.name.lowercase()}"
+
+    /** The model used only by Translate; blank means Translate uses the main model. */
+    fun translateModel(ctx: Context, p: Provider = provider(ctx)): String =
+        sp(ctx).getString(translateModelName(p), "") ?: ""
+
+    fun setTranslateModel(ctx: Context, p: Provider, model: String) =
+        sp(ctx).edit().putString(translateModelName(p), model.trim()).apply()
+
     fun save(ctx: Context, provider: Provider, apiKey: String, model: String, role: String) {
         sp(ctx).edit()
             .putString(KEY_PROVIDER, provider.name)

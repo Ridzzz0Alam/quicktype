@@ -94,7 +94,14 @@ object AiClient {
         val app: AppKind? = null,
         /** Called on the network thread with the answer so far, as it streams in. */
         val onPartial: ((String) -> Unit)? = null,
+        /** A separate model for Translate (for example a larger, more multilingual one); blank = [model]. */
+        val translateModel: String = "",
     ) {
+        /** This request with the Translate model in place of the main one. */
+        fun forTranslation(): Request =
+            if (translateModel.isBlank() || translateModel == model) this
+            else Request(provider, apiKey, translateModel, role, app, onPartial)
+
         val about get() = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
         val appHint get() = app?.let { " ${it.hint}" }.orEmpty()
     }
@@ -130,7 +137,7 @@ object AiClient {
                     " Keep the same language as the input and keep the meaning." +
                     " Reply with ONLY the rewritten text - no quotes, no preamble, no explanation."
         }
-        return complete(req, system, text)
+        return complete(if (style == RewriteStyle.TRANSLATE) req.forTranslation() else req, system, text)
     }
 
     /** Says in a sentence or two how [text] is likely to come across, with one tip if needed. */
