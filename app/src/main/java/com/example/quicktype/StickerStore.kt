@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * The user's saved stickers and GIFs, kept in the app's private storage (files/stickers).
@@ -43,8 +44,39 @@ object StickerStore {
      * Copies an image from [uri] into the sticker folder. Blocking: run it off the main thread.
      * Returns false if it isn't a GIF/PNG/WebP/JPEG or is too large.
      */
-    fun import(ctx: Context, uri: Uri): Boolean = runCatching {
-        val input = ctx.contentResolver.openInputStream(uri) ?: return false
+    fun import(ctx: Context, uri: Uri): Boolean = importOne(ctx, uri, null) == Outcome.ADDED
+
+    private enum class Outcome { ADDED, DUPLICATE, FAILED }
+
+    /**
+     * Imports all of [uris], skipping images that are already saved (same bytes).
+     * Blocking. Returns how many were added and how many were already there.
+     */
+    fun importAll(ctx: Context, uris: List<Uri>): Pair<Int, Int> {
+        val known = dir(ctx).listFiles().orEmpty()
+            .filter { it.isFile && mimeOf(it) != null }
+            .mapNotNull { runCatching { hash(it) }.getOrNull() }
+            .toHashSet()
+        val outcomes = uris.map { importOne(ctx, it, known) }
+        return outcomes.count { it == Outcome.ADDED } to outcomes.count { it == Outcome.DUPLICATE }
+    }
+
+    private fun hash(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { inp ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = inp.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Copies one image in; with [known] (hashes of saved images) it skips duplicates. */
+    private fun importOne(ctx: Context, uri: Uri, known: MutableSet<String>?): Outcome = runCatching {
+        val input = ctx.contentResolver.openInputStream(uri) ?: return Outcome.FAILED
         val tmp = File(dir(ctx), ".import_${System.nanoTime()}")
         input.use { inp ->
             FileOutputStream(tmp).use { out ->
@@ -57,7 +89,7 @@ object StickerStore {
                     if (total > MAX_BYTES) {
                         out.close()
                         tmp.delete()
-                        return false
+                        return Outcome.FAILED
                     }
                     out.write(buf, 0, n)
                 }
@@ -66,10 +98,15 @@ object StickerStore {
         val ext = sniff(tmp)
         if (ext == null) {
             tmp.delete()
-            return false
+            return Outcome.FAILED
         }
-        tmp.renameTo(File(dir(ctx), "${System.currentTimeMillis()}_${(1000..9999).random()}.$ext"))
-    }.getOrDefault(false)
+        if (known != null && !known.add(hash(tmp))) {
+            tmp.delete()
+            return Outcome.DUPLICATE
+        }
+        val saved = tmp.renameTo(File(dir(ctx), "${System.currentTimeMillis()}_${(1000..9999).random()}.$ext"))
+        if (saved) Outcome.ADDED else Outcome.FAILED
+    }.getOrDefault(Outcome.FAILED)
 
     /** Works out the real image type from the file's first bytes. */
     private fun sniff(file: File): String? {

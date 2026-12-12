@@ -313,7 +313,7 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
     private fun clipboardView(): View {
         val p = host.palette
         if (!Prefs.clipboardHistoryEnabled(context)) {
-            return message("Clipboard history is off.\nTurn it on in QuickType → Keyboard Settings.")
+            return message("Clipboard history is off.\nTurn it on in the QuickType app, under Keyboard Settings.")
         }
         // Pinned clips first (kept forever), then the history.
         val pinned = Prefs.pinnedClips(context)

@@ -256,6 +256,16 @@ object Prefs {
 
     fun setSmartVoice(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean(KEY_SMART_VOICE, on).apply()
 
+    /** Live translate also speaks the translation out loud (for talking face to face). */
+    fun liveSpeakAloud(ctx: Context): Boolean = sp(ctx).getBoolean("live_speak_aloud", false)
+
+    fun setLiveSpeakAloud(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("live_speak_aloud", on).apply()
+
+    /** Live translate's target language (BCP-47 code). */
+    fun liveLanguage(ctx: Context): String = sp(ctx).getString("live_language", "en") ?: "en"
+
+    fun setLiveLanguage(ctx: Context, code: String) = sp(ctx).edit().putString("live_language", code).apply()
+
     /** The user's own toolbar buttons, in toolbar order. */
     fun customPrompts(ctx: Context): List<CustomPrompt> = readPairs(ctx, KEY_CUSTOM_PROMPTS, "label", "instruction")
         .map { (a, b) -> CustomPrompt(a, b) }

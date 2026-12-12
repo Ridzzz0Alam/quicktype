@@ -444,9 +444,10 @@ object AiClient {
             doOutput = body != null
         }
 
-    /** Anthropic: {"error":{"message":...}}  Ollama: {"error":"..."} */
+    /** Anthropic/OpenAI: {"error":{"message":...}}  Ollama: {"error":"..."}  Gemini: [{"error":{"message":...}}] */
     private fun errorMessage(response: String): String = runCatching {
-        val json = JSONObject(response)
+        val text = response.trim()
+        val json = if (text.startsWith("[")) JSONArray(text).getJSONObject(0) else JSONObject(text)
         json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
             ?: json.getString("error")
     }.getOrElse {

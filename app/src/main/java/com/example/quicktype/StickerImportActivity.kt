@@ -21,9 +21,10 @@ class StickerImportActivity : Activity() {
             return
         }
         Thread {
-            val saved = uris.count { StickerStore.import(this, it) }
+            val (saved, dupes) = StickerStore.importAll(this, uris)
             runOnUiThread {
                 val msg = when {
+                    saved == 0 && dupes > 0 -> "Already in QuickType stickers"
                     saved == 0 -> "Couldn't save - only GIF, PNG, WebP and JPEG images work"
                     saved == 1 -> "Saved to QuickType stickers"
                     else -> "Saved $saved to QuickType stickers"

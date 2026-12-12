@@ -11,10 +11,12 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -374,18 +376,40 @@ class SettingsActivity : Activity() {
             val customCount = Prefs.customPrompts(this@SettingsActivity).size
             if (customCount > 0) add("$customCount custom button${if (customCount == 1) "" else "s"}")
         }
-        pills.forEachIndexed { idx, label ->
-            aiFeaturePills.addView(TextView(this).apply {
+        val views = pills.map { label ->
+            TextView(this).apply {
                 text = label
                 setTextColor(p.textMuted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 10f)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
-                layoutParams = LinearLayout.LayoutParams(
+                maxLines = 1
+            }
+        }
+        // Wrap the pills onto a second row when they don't fit on one, instead of cutting one off.
+        aiFeaturePills.orientation = LinearLayout.VERTICAL
+        aiFeaturePills.post {
+            aiFeaturePills.removeAllViews()
+            val available = aiFeaturePills.width - aiFeaturePills.paddingLeft - aiFeaturePills.paddingRight
+            var row: LinearLayout? = null
+            var used = 0
+            views.forEach { v ->
+                v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+                val gap = if (row == null || row!!.childCount == 0) 0 else dp(6)
+                if (row == null || (available > 0 && used + gap + v.measuredWidth > available)) {
+                    row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    aiFeaturePills.addView(row, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { if (aiFeaturePills.childCount > 0) topMargin = dp(6) })
+                    used = 0
+                }
+                val start = if (row!!.childCount == 0) 0 else dp(6)
+                row!!.addView(v, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { if (idx > 0) marginStart = dp(6) }
-            })
+                ).apply { marginStart = start })
+                used += start + v.measuredWidth
+            }
         }
     }
 
@@ -2226,7 +2250,7 @@ class SettingsActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         card.addView(TextView(this).apply {
-            text = "Also on the keyboard: \"⇥ One-hand\" at the end of the AI bar"
+            text = "Also on the keyboard: \"One-hand\" at the end of the AI bar"
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         })
@@ -2589,6 +2613,9 @@ class SettingsActivity : Activity() {
         const val EXTRA_ADD_STICKERS = "add_stickers"
         private const val REQ_MIC = 1
         private const val REQ_STICKERS = 2
+        private const val REQ_STICKER_FOLDER = 3
+        /** Where WhatsApp keeps received stickers: the folder picker opens here if it exists. */
+        private const val WHATSAPP_STICKERS = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers"
         private const val SAME_AS_MAIN_MODEL = "Same as main model"
         private const val SAME_AS_MAIN_PROVIDER = "Same as main provider"
         private const val DEFAULT_PREFIX = "Default"
@@ -2625,23 +2652,63 @@ class SettingsActivity : Activity() {
             .onFailure { Toast.makeText(this, "No photo picker on this phone", Toast.LENGTH_SHORT).show() }
     }
 
+    /** Picks a whole folder (a sticker pack, WhatsApp's sticker folder...) and imports every image in it. */
+    private fun openStickerFolderPicker() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val docId = "primary:$WHATSAPP_STICKERS"
+                putExtra(
+                    DocumentsContract.EXTRA_INITIAL_URI,
+                    DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId),
+                )
+            }
+        }
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(pick, REQ_STICKER_FOLDER) }
+            .onFailure { Toast.makeText(this, "No folder picker on this phone", Toast.LENGTH_SHORT).show() }
+    }
+
+    /** The image files directly inside a folder picked with [openStickerFolderPicker]. Blocking. */
+    private fun imagesInTree(tree: Uri): List<Uri> {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree, DocumentsContract.getTreeDocumentId(tree),
+        )
+        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        return buildList {
+            contentResolver.query(children, cols, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val mime = c.getString(1).orEmpty()
+                    if (mime.startsWith("image/")) {
+                        add(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)))
+                    }
+                }
+            }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_STICKERS || resultCode != RESULT_OK || data == null) return
-        val uris = buildList {
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode != REQ_STICKERS && requestCode != REQ_STICKER_FOLDER) return
+        val tree = if (requestCode == REQ_STICKER_FOLDER) data.data ?: return else null
+        val picked = buildList {
             data.data?.let { add(it) }
             data.clipData?.let { clip -> for (i in 0 until clip.itemCount) add(clip.getItemAt(i).uri) }
         }.distinct()
-        if (uris.isEmpty()) return
+        if (tree == null && picked.isEmpty()) return
+        if (tree != null) Toast.makeText(this, "Importing…", Toast.LENGTH_SHORT).show()
         Thread {
-            val saved = uris.count { StickerStore.import(this, it) }
+            val uris = if (tree != null) runCatching { imagesInTree(tree) }.getOrDefault(emptyList()) else picked
+            val (saved, dupes) = StickerStore.importAll(this, uris)
             runOnUiThread {
-                val msg = when (saved) {
-                    0 -> "Couldn't add - only GIF, PNG, WebP and JPEG images work"
-                    1 -> "Added 1 sticker"
-                    else -> "Added $saved stickers"
+                val msg = when {
+                    uris.isEmpty() -> "No images in that folder"
+                    saved == 0 && dupes > 0 -> "Already added - nothing new"
+                    saved == 0 -> "Couldn't add - only GIF, PNG, WebP and JPEG images work"
+                    else -> "Added $saved sticker${if (saved == 1) "" else "s"}" +
+                        if (dupes > 0) " ($dupes already there)" else ""
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 refreshStickerGrid?.invoke()
@@ -2676,15 +2743,31 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(10); bottomMargin = dp(10) }
             setOnClickListener { openStickerPicker() }
         }
+        val folderBtn = TextView(this).apply {
+            text = "Import a folder (e.g. WhatsApp Stickers)"
+            gravity = Gravity.CENTER
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, stroke = p.brandBorder, radiusDp = 22f,
+            )
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener { openStickerFolderPicker() }
+        }
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(info)
         card.addView(addBtn)
+        card.addView(folderBtn)
         card.addView(grid)
 
         fun refresh() {
             val files = StickerStore.list(this, gifs = false) + StickerStore.list(this, gifs = true)
             info.text = if (files.isEmpty()) {
-                "Add your own stickers and GIFs to the keyboard (😀 key → Stickers / GIF). You can also share any " +
+                "Add your own stickers and GIFs to the keyboard (😀 key, then Stickers / GIF). You can also share any " +
                     "image or GIF to \"Save to QuickType\" from another app."
             } else {
                 "${files.size} saved · tap one to delete it. Share images to \"Save to QuickType\" to add more."
