@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  App icon foreground: an original keyboard with a small AI sparkle, drawn on the 108dp
+  adaptive-icon canvas and kept inside the central 66dp safe zone. The keys are cut out of
+  the keyboard body (evenOdd), so the background gradient shows through them.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M32,40 H76 A6,6 0 0 1 82,46 V66 A6,6 0 0 1 76,72 H32 A6,6 0 0 1 26,66 V46 A6,6 0 0 1 32,40 Z
+            M31,45.5 h5.5 v5.5 h-5.5 Z M39.1,45.5 h5.5 v5.5 h-5.5 Z M47.2,45.5 h5.5 v5.5 h-5.5 Z
+            M55.3,45.5 h5.5 v5.5 h-5.5 Z M63.4,45.5 h5.5 v5.5 h-5.5 Z M71.5,45.5 h5.5 v5.5 h-5.5 Z
+            M35,53 h5.5 v5.5 h-5.5 Z M43.1,53 h5.5 v5.5 h-5.5 Z M51.2,53 h5.5 v5.5 h-5.5 Z
+            M59.3,53 h5.5 v5.5 h-5.5 Z M67.4,53 h5.5 v5.5 h-5.5 Z
+            M40,61 h28 v5.5 h-28 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M72,26.5 Q72.7,31.3 77.5,32 Q72.7,32.7 72,37.5 Q71.3,32.7 66.5,32 Q71.3,31.3 72,26.5 Z" />
+</vector>

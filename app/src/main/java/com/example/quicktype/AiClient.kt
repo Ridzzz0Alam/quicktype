@@ -58,8 +58,8 @@ enum class AppKind(val hint: String) {
 /** Languages offered by the Translate button: label shown on the keyboard -> name given to the AI. */
 val TRANSLATE_LANGUAGES: List<Pair<String, String>> = listOf(
     "Hungarian" to "Hungarian",
-    "Arabic" to "Arabic",
-    "Bangla" to "Bengali (Bangla)",
+    "Arabic" to "Arabic (Modern Standard Arabic in Arabic script, unless the text is clearly in a dialect)",
+    "Bangla" to "Bengali (Bangla), written in Bengali script",
     "German" to "German",
     "Spanish" to "Spanish",
     "Finnish" to "Finnish",
@@ -106,10 +106,19 @@ object AiClient {
     ): String {
         val system = when (style) {
             RewriteStyle.TRANSLATE ->
-                "You translate text that someone typed on their phone keyboard into $translateTo." +
-                    " Keep the meaning, tone and formatting. If it is already in $translateTo, just fix any mistakes." +
+                "You are an expert translator. Translate the message someone typed on their phone keyboard" +
+                    " into $translateTo, the way a native speaker would naturally write it." +
+                    " The message may be casual, contain typos or slang, or mix languages, including other" +
+                    " languages typed in Latin letters (such as Hindi, Urdu or Bangla written in English letters):" +
+                    " work out what the writer means first, then translate that meaning." +
+                    " Translate the meaning, not word for word: use the natural phrasing and idioms of" +
+                    " $translateTo rather than literal ones, with correct grammar, spelling and punctuation." +
+                    " Match the original's tone and formality (casual stays casual, polite stays polite)," +
+                    " and pick the formal or informal 'you' to match it." +
+                    " Keep names, numbers, links, emoji and line breaks as they are, and add nothing that is not in the original (no extra emoji, greetings or sign-offs)." +
+                    " If it is already in $translateTo, just fix any mistakes." +
                     req.about +
-                    " Reply with ONLY the translation - no quotes, no preamble, no explanation."
+                    " Reply with ONLY the translation - no quotes, no notes, no preamble, no explanation."
             // Fixing typos must not change the style, so the app hint is left out.
             RewriteStyle.FIX ->
                 "You rewrite text that someone typed on their phone keyboard. " + style.instruction + req.about +

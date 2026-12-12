@@ -155,6 +155,39 @@ class SettingsActivity : Activity() {
         super.onDestroy()
     }
 
+    /**
+     * Android 15+ draws apps edge to edge, so adjustResize no longer shrinks this screen when
+     * the keyboard opens and the try box ends up behind it. Pad the scroll view by the
+     * keyboard's height ourselves, and bring the try box into view when the keyboard appears.
+     */
+    private fun keepTryBoxAboveKeyboard() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return // older Android resizes on its own
+        var imeWasVisible = false
+        screenScroll.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            val imeVisible = insets.isVisible(WindowInsets.Type.ime())
+            if (imeVisible && !imeWasVisible && testInput.hasFocus()) v.post { scrollTryBoxIntoView() }
+            imeWasVisible = imeVisible
+            WindowInsets.CONSUMED
+        }
+        testInput.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus && imeWasVisible) screenScroll.post { scrollTryBoxIntoView() }
+        }
+    }
+
+    private fun scrollTryBoxIntoView() {
+        val r = android.graphics.Rect()
+        testInput.getDrawingRect(r)
+        screenScroll.offsetDescendantRectToMyCoords(testInput, r)
+        val visibleBottom = screenScroll.scrollY + screenScroll.height - screenScroll.paddingBottom
+        val margin = (16 * resources.displayMetrics.density).toInt()
+        if (r.bottom + margin > visibleBottom) {
+            screenScroll.smoothScrollBy(0, r.bottom + margin - visibleBottom)
+        }
+    }
+
     private fun bindViews() {
         screenScroll = findViewById(R.id.screen_scroll)
         brandTitle = findViewById(R.id.tv_brand_title)
@@ -181,6 +214,7 @@ class SettingsActivity : Activity() {
         tvAiPersona = findViewById(R.id.tv_ai_persona)
         aiFeaturePills = findViewById(R.id.ai_feature_pills)
         testInput = findViewById(R.id.edit_test)
+        keepTryBoxAboveKeyboard()
         // Let the test box accept stickers/GIFs from the keyboard, so they can be tried here.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             testInput.setOnReceiveContentListener(arrayOf("image/*")) { _, payload ->
