@@ -65,10 +65,40 @@ val TRANSLATE_LANGUAGES: List<Pair<String, String>> = listOf(
     "Finnish" to "Finnish",
 )
 
-/** Where rewrites are sent. */
-enum class Provider(val label: String, val defaultModel: String, val keyHint: String) {
-    OLLAMA("Ollama Cloud", "gpt-oss:20b", "Paste your Ollama key"),
-    ANTHROPIC("Anthropic", "claude-haiku-5-5", "sk-ant-..."),
+/**
+ * Where rewrites are sent. GPT, Gemini, OpenRouter and OpenCode all speak the OpenAI
+ * Chat Completions format, so they share one client: [chatUrl] and [modelsUrl] are set for those.
+ */
+enum class Provider(
+    val label: String,
+    val tagline: String,
+    val defaultModel: String,
+    val keyHint: String,
+    val chatUrl: String? = null,
+    val modelsUrl: String? = null,
+) {
+    OLLAMA("Ollama Cloud", "Fast · Open cloud models", "gpt-oss:20b", "Paste your Ollama key"),
+    ANTHROPIC("Anthropic", "Claude · Nuanced tone", "claude-haiku-5-5", "sk-ant-..."),
+    OPENAI(
+        "GPT", "OpenAI · GPT models", "gpt-6.2-astra", "sk-...",
+        "https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/models",
+    ),
+    GEMINI(
+        "Gemini", "Google · Strong multilingual", "gemini-3.8-flash", "Paste your Gemini key",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "https://generativelanguage.googleapis.com/v1beta/openai/models",
+    ),
+    OPENROUTER(
+        "OpenRouter", "Hundreds of models", "openrouter/auto", "sk-or-...",
+        "https://openrouter.ai/api/v1/chat/completions", "https://openrouter.ai/api/v1/models",
+    ),
+    OPENCODE(
+        "OpenCode", "OpenCode · Open models", "glm-5.3", "Paste your OpenCode key",
+        "https://opencode.ai/inference/openai/v1/chat/completions", "https://opencode.ai/inference/v1/models",
+    );
+
+    /** Whether the user picks from a fetched model list (otherwise the model name is typed). */
+    val listsModels get() = this != ANTHROPIC
 }
 
 /**
@@ -203,6 +233,7 @@ object AiClient {
         val out = when (req.provider) {
             Provider.OLLAMA -> ollamaChat(req.apiKey, req.model, system, user, emit)
             Provider.ANTHROPIC -> anthropicMessage(req.apiKey, req.model, system, user, emit)
+            else -> openAiChat(req.provider.chatUrl!!, req.apiKey, req.model, system, user, emit)
         }
         return cleanUp(out)
     }
@@ -223,7 +254,65 @@ object AiClient {
         return (0 until models.length()).map { models.getJSONObject(it).getString("name") }.sorted()
     }
 
+    /**
+     * Model names for [provider]. Ollama's list is public; the OpenAI-style providers return
+     * {"data":[{"id":...}]} and, except OpenRouter and OpenCode, need the key to list.
+     */
+    fun listModels(provider: Provider, apiKey: String): List<String> {
+        if (provider == Provider.OLLAMA) return listOllamaModels()
+        val url = provider.modelsUrl ?: return emptyList()
+        if (apiKey.isBlank() && (provider == Provider.OPENAI || provider == Provider.GEMINI)) {
+            throw IOException("paste your ${provider.label} API key first")
+        }
+        val headers = if (apiKey.isNotBlank()) mapOf("Authorization" to "Bearer ${apiKey.trim()}") else emptyMap()
+        val data = JSONObject(request("GET", url, headers, null)).getJSONArray("data")
+        return (0 until data.length())
+            .map { data.getJSONObject(it).optString("id") }
+            // Gemini lists ids as "models/gemini-..."; the chat endpoint takes the bare name.
+            .map { it.removePrefix("models/") }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+    }
+
     // ---------------------------------------------------------------- providers
+
+    /**
+     * OpenAI Chat Completions, used by GPT, Gemini, OpenRouter and OpenCode. Streaming sends
+     * server-sent events: data: {"choices":[{"delta":{"content":"..."}}]} and finally data: [DONE].
+     */
+    private fun openAiChat(
+        url: String, apiKey: String, model: String, system: String, text: String, emit: ((String) -> Unit)?,
+    ): String {
+        val body = JSONObject()
+            .put("model", model)
+            .put("stream", emit != null)
+            .put(
+                "messages", JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", system))
+                    .put(JSONObject().put("role", "user").put("content", text))
+            )
+        val headers = mapOf("Authorization" to "Bearer ${apiKey.trim()}")
+        if (emit == null) {
+            val json = JSONObject(request("POST", url, headers, body))
+            return json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
+        }
+        val out = StringBuilder()
+        stream("POST", url, headers, body) { line ->
+            if (!line.startsWith("data:")) return@stream
+            val data = line.substring(5).trim()
+            if (data.isEmpty() || data == "[DONE]") return@stream
+            val json = runCatching { JSONObject(data) }.getOrNull() ?: return@stream
+            json.optJSONObject("error")?.let { throw IOException(it.optString("message").ifBlank { it.toString() }) }
+            val piece = json.optJSONArray("choices")?.optJSONObject(0)
+                ?.optJSONObject("delta")?.optString("content").orEmpty()
+            if (piece.isNotEmpty() && piece != "null") {
+                out.append(piece)
+                emit(out.toString())
+            }
+        }
+        return out.toString()
+    }
 
     /** Ollama streams one JSON object per line: {"message":{"content":"..."},"done":false}. */
     private fun ollamaChat(apiKey: String, model: String, system: String, text: String, emit: ((String) -> Unit)?): String {

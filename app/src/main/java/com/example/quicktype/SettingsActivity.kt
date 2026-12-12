@@ -529,10 +529,10 @@ class SettingsActivity : Activity() {
             input.setOnFocusChangeListener { _, hasFocus -> style(hasFocus) }
         }
 
-        // 1. PROVIDER: Visual 2-card selector
+        // 1. PROVIDER: a two-column grid of provider cards
         sheet.addView(sheetSectionTitle("PROVIDER", p))
         val providerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8) }
@@ -549,7 +549,7 @@ class SettingsActivity : Activity() {
         lateinit var translateModelValue: TextView
 
         val providerCards = mutableListOf<Triple<Provider, LinearLayout, ImageView>>()
-        fun currentModelText(): String = if (selectedProvider == Provider.OLLAMA) {
+        fun currentModelText(): String = if (selectedProvider.listsModels) {
             ollamaModelValue.text.toString().trim()
         } else {
             anthropicModelInput.text.toString().trim()
@@ -579,7 +579,7 @@ class SettingsActivity : Activity() {
             apiKeyInput.hint = prov.keyHint
             apiKeyInput.setText(savedKey)
             val m = savedModel.ifBlank { prov.defaultModel }
-            if (prov == Provider.OLLAMA) {
+            if (prov.listsModels) {
                 ollamaModelValue.text = m
                 ollamaModelRow.visibility = View.VISIBLE
                 anthropicModelBox.visibility = View.GONE
@@ -593,10 +593,8 @@ class SettingsActivity : Activity() {
             refreshProviderCards()
         }
 
-        val providerMeta = listOf(
-            Provider.OLLAMA to "Fast · Open cloud models",
-            Provider.ANTHROPIC to "Claude · Nuanced tone",
-        )
+        val providerMeta = Provider.values().map { it to it.tagline }
+        var gridRow: LinearLayout? = null
         providerMeta.forEachIndexed { idx, (prov, sub) ->
             val checkIcon = ImageView(this).apply {
                 setImageResource(R.drawable.ic_check)
@@ -614,8 +612,8 @@ class SettingsActivity : Activity() {
                 isClickable = true
                 isFocusable = true
                 setPadding(dp(14), dp(12), dp(12), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) marginStart = dp(10)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (idx % 2 == 1) marginStart = dp(10)
                 }
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -639,7 +637,16 @@ class SettingsActivity : Activity() {
                 }
             }
             providerCards += Triple(prov, card, checkIcon)
-            providerRow.addView(card)
+            if (idx % 2 == 0) {
+                gridRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { if (idx > 0) topMargin = dp(10) }
+                }
+                providerRow.addView(gridRow)
+            }
+            gridRow!!.addView(card)
         }
         sheet.addView(providerRow)
 
@@ -658,7 +665,7 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(8) }
         }
 
-        // Ollama tappable model row
+        // Tappable model row: picks from the provider's model list
         ollamaModelValue = TextView(this).apply {
             setTextColor(p.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -695,8 +702,10 @@ class SettingsActivity : Activity() {
                 rowView.isEnabled = false
                 val prev = ollamaModelValue.text.toString()
                 ollamaModelValue.text = "Loading…"
+                val prov = selectedProvider
+                val key = apiKeyInput.text.toString()
                 Thread {
-                    val result = runCatching { AiClient.listOllamaModels() }
+                    val result = runCatching { AiClient.listModels(prov, key) }
                     runOnUiThread {
                         rowView.isEnabled = true
                         ollamaModelValue.text = prev
@@ -706,9 +715,9 @@ class SettingsActivity : Activity() {
                                 Toast.makeText(this@SettingsActivity, "No models found", Toast.LENGTH_SHORT).show()
                                 return@onSuccess
                             }
-                            showModelPickerSheet(names, prev) { picked ->
+                            showModelPickerSheet(names, prev, title = "${prov.label} models") { picked ->
                                 ollamaModelValue.text = picked
-                                drafts[Provider.OLLAMA] = apiKeyInput.text.toString() to picked
+                                drafts[prov] = apiKeyInput.text.toString() to picked
                             }
                         }.onFailure { e ->
                             Toast.makeText(this@SettingsActivity, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
@@ -804,8 +813,10 @@ class SettingsActivity : Activity() {
                 rowView.isEnabled = false
                 val prev = translateModelValue.text
                 translateModelValue.text = "Loading…"
+                val prov = selectedProvider
+                val key = apiKeyInput.text.toString()
                 Thread {
-                    val result = runCatching { AiClient.listOllamaModels() }
+                    val result = runCatching { AiClient.listModels(prov, key) }
                     runOnUiThread {
                         rowView.isEnabled = true
                         translateModelValue.text = prev
