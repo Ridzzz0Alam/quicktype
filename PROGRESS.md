@@ -1,8 +1,8 @@
 # QuickType progress
 
-Last updated: 2026-12-13. `main` is at the commit that adds this file, right after
+Last updated: 2026-12-13. `main` is at 08b3996 (Banglish detection fix), after
 5618329 ("Add Banglish words, next-word suggestions and a dictionary editor").
-Everything is committed and pushed. Both test phones (OnePlus 7, Galaxy S23 Ultra) run 5618329.
+The OnePlus 7 runs 08b3996; the Galaxy S23 Ultra runs 5618329 (install the new APK there).
 
 ## What the keyboard does now
 
