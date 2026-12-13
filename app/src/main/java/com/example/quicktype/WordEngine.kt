@@ -5,10 +5,19 @@ import java.util.Arrays
 import java.util.concurrent.ConcurrentSkipListSet
 
 /**
- * Offline English autocorrect and word suggestions.
+ * Offline autocorrect, word suggestions and next-word guesses, for English and for Banglish
+ * (Bangla written in English letters).
  *
- * The word list is assets/dict_en.txt (built from SCOWL by tools/build_dictionary.py): one
- * "word<TAB>score" per line, sorted by the lowercase word. Everything runs on the phone.
+ * Word lists (built by tools/build_dictionary.py and tools/build_wordlists.py):
+ * - assets/dict_en.txt, assets/dict_banglish.txt: "word<TAB>score" per line, sorted by the
+ *   lowercase word, so they can be binary-searched without sorting on the phone.
+ * - assets/next_en.txt, assets/next_banglish.txt: "word<TAB>next:score next:score ...", the
+ *   most likely words to follow each word.
+ * Scores run from about 300 (rare) to 1000 (most common). Everything runs on the phone.
+ *
+ * The word before the one being typed decides the language: after a Banglish word, Banglish
+ * words rank first and may be put in by autocorrect; otherwise English does, and Banglish words
+ * are only suggested. Common Banglish words are never "corrected" into English.
  *
  * [analyze] can take a few milliseconds (more with [deep]), so the keyboard calls it on a
  * background thread while typing and only does the quick version on the UI thread at space.
@@ -24,14 +33,46 @@ class WordEngine(context: Context) {
         val autocorrect: String?,
     )
 
-    private class Cand(val form: String, val value: Int)
+    /** A candidate word. [auto]: autocorrect may put it in (not just suggest it). */
+    private class Cand(val form: String, val value: Int, val auto: Boolean = true)
+
+    /** One sorted word list. */
+    private class Lexicon(
+        val keys: Array<String> = emptyArray(),
+        /** Only set when the word isn't all lowercase ("I", "Monday", "I'm"). */
+        val forms: Array<String?> = emptyArray(),
+        val scores: IntArray = IntArray(0),
+    ) {
+        fun indexOf(key: String): Int {
+            val i = Arrays.binarySearch(keys, key)
+            return if (i >= 0) i else -1
+        }
+        fun formAt(i: Int): String = forms[i] ?: keys[i]
+    }
+
+    /** "word -> likely next words", kept as the raw text of each line until it's asked for. */
+    private class NextTable(val keys: Array<String> = emptyArray(), val values: Array<String> = emptyArray()) {
+        /** The words that follow [prev], most likely first, with their scores. */
+        fun lookup(prev: String): List<Pair<String, Int>> {
+            val i = Arrays.binarySearch(keys, prev)
+            if (i < 0) return emptyList()
+            return values[i].split(' ').mapNotNull { item ->
+                val colon = item.lastIndexOf(':')
+                if (colon <= 0) null else item.substring(0, colon) to (item.substring(colon + 1).toIntOrNull() ?: 0)
+            }
+        }
+        fun score(prev: String, next: String): Int = lookup(prev).firstOrNull { it.first == next }?.second ?: 0
+    }
+
+    /** Which language the sentence is in, judged from the previous word. */
+    private enum class Lang { NONE, ENGLISH, BANGLISH }
 
     private val appContext = context.applicationContext
 
-    @Volatile private var keys: Array<String> = emptyArray()
-    /** Only set when the word isn't all lowercase ("I", "Monday", "I'm"). */
-    @Volatile private var forms: Array<String?> = emptyArray()
-    @Volatile private var scores: IntArray = IntArray(0)
+    @Volatile private var en = Lexicon()
+    @Volatile private var bn = Lexicon()
+    @Volatile private var nextEn = NextTable()
+    @Volatile private var nextBn = NextTable()
     @Volatile var ready = false
         private set
 
@@ -44,37 +85,61 @@ class WordEngine(context: Context) {
 
     private fun load() {
         runCatching {
-            val k = ArrayList<String>(70_000)
-            val f = ArrayList<String?>(70_000)
-            var s = IntArray(70_000)
-            appContext.assets.open(DICT_ASSET).bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    val tab = line.indexOf('\t')
-                    if (tab <= 0) return@forEach
-                    val word = line.substring(0, tab)
-                    val key = word.lowercase()
-                    if (k.size == s.size) s = s.copyOf(s.size * 2)
-                    s[k.size] = line.substring(tab + 1).trim().toIntOrNull() ?: 0
-                    k += key
-                    f += if (word == key) null else word
+            en = readLexicon(DICT_EN)
+            ready = true // English first: autocorrect works while the rest loads
+        }
+        runCatching { bn = readLexicon(DICT_BANGLISH) }
+        runCatching { nextEn = readNext(NEXT_EN) }
+        runCatching { nextBn = readNext(NEXT_BANGLISH) }
+    }
+
+    private fun readLexicon(asset: String): Lexicon {
+        val k = ArrayList<String>(70_000)
+        val f = ArrayList<String?>(70_000)
+        var s = IntArray(70_000)
+        appContext.assets.open(asset).bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+                val tab = line.indexOf('\t')
+                if (tab <= 0) return@forEach
+                val word = line.substring(0, tab)
+                val key = word.lowercase()
+                if (k.size == s.size) s = s.copyOf(s.size * 2)
+                s[k.size] = line.substring(tab + 1).trim().toIntOrNull() ?: 0
+                k += key
+                f += if (word == key) null else word
+            }
+        }
+        var keyArr = k.toTypedArray()
+        var formArr = f.toTypedArray()
+        var scoreArr = s.copyOf(k.size)
+        // The file is pre-sorted; re-sort only if this phone's lowercase rules differ.
+        val sorted = (1 until keyArr.size).all { keyArr[it - 1] <= keyArr[it] }
+        if (!sorted) {
+            val order = keyArr.indices.sortedBy { keyArr[it] }
+            keyArr = Array(order.size) { keyArr[order[it]] }
+            formArr = Array(order.size) { formArr[order[it]] }
+            scoreArr = IntArray(order.size) { scoreArr[order[it]] }
+        }
+        return Lexicon(keyArr, formArr, scoreArr)
+    }
+
+    private fun readNext(asset: String): NextTable {
+        val k = ArrayList<String>(70_000)
+        val v = ArrayList<String>(70_000)
+        appContext.assets.open(asset).bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+                val tab = line.indexOf('\t')
+                if (tab > 0) {
+                    k += line.substring(0, tab)
+                    v += line.substring(tab + 1)
                 }
             }
-            var keyArr = k.toTypedArray()
-            var formArr = f.toTypedArray()
-            var scoreArr = s.copyOf(k.size)
-            // The file is pre-sorted; re-sort only if this phone's lowercase rules differ.
-            val sorted = (1 until keyArr.size).all { keyArr[it - 1] <= keyArr[it] }
-            if (!sorted) {
-                val order = keyArr.indices.sortedBy { keyArr[it] }
-                keyArr = Array(order.size) { keyArr[order[it]] }
-                formArr = Array(order.size) { formArr[order[it]] }
-                scoreArr = IntArray(order.size) { scoreArr[order[it]] }
-            }
-            forms = formArr
-            scores = scoreArr
-            keys = keyArr // published last: the other arrays are ready when this is
-            ready = true
         }
+        val keyArr = k.toTypedArray()
+        val sorted = (1 until keyArr.size).all { keyArr[it - 1] <= keyArr[it] }
+        if (sorted) return NextTable(keyArr, v.toTypedArray())
+        val order = keyArr.indices.sortedBy { keyArr[it] }
+        return NextTable(Array(order.size) { keyArr[order[it]] }, Array(order.size) { v[order[it]] })
     }
 
     fun setLearned(words: Set<String>) {
@@ -82,23 +147,45 @@ class WordEngine(context: Context) {
         learned.addAll(words)
     }
 
-    /** True if [word] (any case) is in the dictionary or was learned. */
+    /** True if [word] (any case) is an English or Banglish word, or one the user added. */
     fun isKnown(word: String): Boolean {
         val key = word.lowercase()
-        return indexOf(key) >= 0 || learned.contains(key)
+        return en.indexOf(key) >= 0 || bn.indexOf(key) >= 0 || learned.contains(key)
     }
 
-    private fun indexOf(key: String): Int {
-        val k = keys
-        val i = Arrays.binarySearch(k, key)
-        return if (i >= 0) i else -1
+    /** True if [word] is more likely Banglish than English ("ami", "kemon", "valo"; not "to"). */
+    fun isBanglish(word: String): Boolean {
+        val key = word.lowercase()
+        val b = bn.indexOf(key)
+        if (b < 0) return false
+        val e = en.indexOf(key)
+        return e < 0 || bn.scores[b] > en.scores[e] + 50
     }
 
-    private fun formAt(i: Int): String = forms[i] ?: keys[i]
+    private fun langOf(prev: String?): Lang = when {
+        prev.isNullOrEmpty() -> Lang.NONE
+        isBanglish(prev) -> Lang.BANGLISH
+        else -> Lang.ENGLISH
+    }
+
+    /**
+     * The words most likely to come after [prev] (any case), best first, at most [max].
+     * Empty if there's no guess.
+     */
+    fun predict(prev: String?, max: Int = 3): List<String> {
+        if (!ready || prev.isNullOrEmpty()) return emptyList()
+        val key = prev.lowercase()
+        val table = if (langOf(key) == Lang.BANGLISH) nextBn else nextEn
+        return table.lookup(key).take(max).map { (w, _) ->
+            val i = en.indexOf(w)
+            if (i >= 0) en.formAt(i) else w
+        }
+    }
 
     // ---------------------------------------------------------------- analysis
 
-    fun analyze(typed: String, deep: Boolean): Result {
+    /** [prev]: the word before this one in the sentence, if any (picks language and context). */
+    fun analyze(typed: String, deep: Boolean, prev: String? = null): Result {
         val none = Result(typed, emptyList(), null)
         if (!ready || typed.isEmpty() || typed.length > MAX_WORD) return none
         if (!typed.all { it.isLetter() || it == '\'' } || typed.startsWith('\'')) return none
@@ -106,34 +193,39 @@ class WordEngine(context: Context) {
         val allCaps = typed.length > 1 && typed.all { !it.isLetter() || it.isUpperCase() }
         val mixedCase = !allCaps && typed.drop(1).any { it.isUpperCase() }
         val key = typed.lowercase()
-        val idx = indexOf(key)
-        val known = idx >= 0 || learned.contains(key)
+        val ctx = Ctx(langOf(prev), prev?.lowercase())
+        val idx = en.indexOf(key)
+        val b = bn.indexOf(key)
+        val bnKnown = b >= 0 && (ctx.lang == Lang.BANGLISH || bn.scores[b] >= BANGLISH_KNOWN_SCORE)
+        val known = idx >= 0 || bnKnown || learned.contains(key)
 
-        val corrections = if (known || key.length < 2) emptyList() else corrections(key, deep)
-        val completions = completions(key)
+        val corrections = if (known || key.length < 2) emptyList() else corrections(key, deep, ctx)
+        val completions = completions(key, ctx)
 
         var autocorrect: String? = null
         val split = SPLITS[key]
         if (split != null && !allCaps && !mixedCase && !learned.contains(key)) {
             autocorrect = applyCase(typed, split)
         } else if (!allCaps && !mixedCase && !learned.contains(key)) {
-            if (idx >= 0) {
+            if (idx >= 0 && !bnKnown) {
                 // A real word that is normally capitalised: "i" -> "I", "monday" -> "Monday".
-                val form = formAt(idx)
-                if (form != key && typed == key && scores[idx] >= MIN_CAPITALIZE_SCORE) autocorrect = form
-            } else if (corrections.isNotEmpty()) {
-                val best = corrections[0]
-                val cost = best.second
-                val score = best.first.value + cost
-                val ok = when {
-                    key.length == 2 -> cost <= 130 && score >= 500
-                    else -> cost <= (if (key.length >= 6) 300 else 280) && best.first.value >= MIN_AUTOCORRECT_VALUE
+                val form = en.formAt(idx)
+                if (form != key && typed == key && en.scores[idx] >= MIN_CAPITALIZE_SCORE) autocorrect = form
+            } else if (!known) {
+                val best = corrections.firstOrNull { it.first.auto }
+                if (best != null) {
+                    val cost = best.second
+                    val score = best.first.value + cost
+                    val ok = when {
+                        key.length == 2 -> cost <= 130 && score >= 500
+                        else -> cost <= (if (key.length >= 6) 300 else 280) && best.first.value >= MIN_AUTOCORRECT_VALUE
+                    }
+                    // "tomo" could be "too" or the start of "tomorrow": too close to call, so leave it.
+                    val longer = completions.firstOrNull()
+                    val ambiguous = longer != null && longer.form != best.first.form &&
+                        longer.value >= best.first.value - AMBIGUOUS_MARGIN
+                    if (ok && !ambiguous) autocorrect = applyCase(typed, best.first.form)
                 }
-                // "tomo" could be "too" or the start of "tomorrow": too close to call, so leave it.
-                val longer = completions.firstOrNull()
-                val ambiguous = longer != null && longer.form != best.first.form &&
-                    longer.value >= best.first.value - AMBIGUOUS_MARGIN
-                if (ok && !ambiguous) autocorrect = applyCase(typed, best.first.form)
             }
         }
 
@@ -148,23 +240,44 @@ class WordEngine(context: Context) {
         return Result(typed, suggestions, autocorrect)
     }
 
-    /** Words starting with [prefix], most common first. */
-    private fun completions(prefix: String): List<Cand> {
-        val k = keys
-        var i = Arrays.binarySearch(k, prefix)
-        if (i < 0) i = -i - 1
+    private class Ctx(val lang: Lang, val prev: String?)
+
+    /** Extra points when [key] often follows the previous word ("how" -> "many"). */
+    private fun nextBonus(key: String, ctx: Ctx): Int {
+        val prev = ctx.prev ?: return 0
+        val table = if (ctx.lang == Lang.BANGLISH) nextBn else nextEn
+        val s = table.score(prev, key)
+        return if (s <= NEXT_MIN) 0 else (s - NEXT_MIN) / 3
+    }
+
+    private fun englishValue(i: Int, key: String, ctx: Ctx): Int =
+        en.scores[i] + nextBonus(key, ctx) - (if (ctx.lang == Lang.BANGLISH) ENGLISH_IN_BANGLISH_PENALTY else 0)
+
+    private fun banglishValue(i: Int, key: String, ctx: Ctx): Int =
+        bn.scores[i] + nextBonus(key, ctx) +
+            (if (ctx.lang == Lang.BANGLISH) BANGLISH_IN_BANGLISH_BONUS else -BANGLISH_IN_ENGLISH_PENALTY)
+
+    /** Words starting with [prefix], most likely first. */
+    private fun completions(prefix: String, ctx: Ctx): List<Cand> {
         val top = ArrayList<Cand>(MAX_SUGGESTIONS + 1)
-        var scanned = 0
-        while (i < k.size && scanned < MAX_PREFIX_SCAN && k[i].startsWith(prefix)) {
-            if (k[i].length > prefix.length) {
-                // Small penalty per extra letter: "the" before "these" when typing "th".
-                val value = scores[i] - COMPLETION_PENALTY - (k[i].length - prefix.length) * 6
-                insertTop(top, Cand(formAt(i), value))
+        fun scan(lex: Lexicon, value: (Int) -> Int) {
+            val k = lex.keys
+            var i = Arrays.binarySearch(k, prefix)
+            if (i < 0) i = -i - 1
+            var scanned = 0
+            while (i < k.size && scanned < MAX_PREFIX_SCAN && k[i].startsWith(prefix)) {
+                if (k[i].length > prefix.length) {
+                    // Small penalty per extra letter: "the" before "these" when typing "th".
+                    val v = value(i) - COMPLETION_PENALTY - (k[i].length - prefix.length) * 6
+                    insertTop(top, Cand(lex.formAt(i), v))
+                }
+                i++
+                scanned++
             }
-            i++
-            scanned++
         }
-        learned.subSet(prefix, true, prefix + '￿', true).forEach { w ->
+        scan(en) { englishValue(it, en.keys[it], ctx) }
+        scan(bn) { banglishValue(it, bn.keys[it], ctx) }
+        learned.subSet(prefix, true, prefix + '\uFFFF', true).forEach { w ->
             if (w.length > prefix.length) {
                 insertTop(top, Cand(w, LEARNED_SCORE - COMPLETION_PENALTY - (w.length - prefix.length) * 6))
             }
@@ -173,6 +286,8 @@ class WordEngine(context: Context) {
     }
 
     private fun insertTop(top: ArrayList<Cand>, c: Cand) {
+        if (top.any { it.form.equals(c.form, ignoreCase = true) && it.value >= c.value }) return
+        top.removeAll { it.form.equals(c.form, ignoreCase = true) }
         if (top.size == MAX_SUGGESTIONS && top.last().value >= c.value) return
         var pos = top.indexOfFirst { it.value < c.value }
         if (pos < 0) pos = top.size
@@ -181,7 +296,7 @@ class WordEngine(context: Context) {
     }
 
     /** Known words one (or, with [deep], two) typing mistakes away, best first, with their cost. */
-    private fun corrections(key: String, deep: Boolean): List<Pair<Cand, Int>> {
+    private fun corrections(key: String, deep: Boolean, ctx: Ctx): List<Pair<Cand, Int>> {
         val best = HashMap<String, Int>() // word key -> lowest cost
         val firstEdits = HashMap<String, Int>()
         forEachEdit(key, MAX_TOTAL_COST) { v, cost ->
@@ -200,17 +315,28 @@ class WordEngine(context: Context) {
                 }
             }
         }
-        return best.map { (w, cost) ->
-            val i = indexOf(w)
-            val score = if (i >= 0) scores[i] else LEARNED_SCORE
-            val form = if (i >= 0) formAt(i) else w
+        val out = ArrayList<Pair<Cand, Int>>()
+        for ((w, cost) in best) {
             // Only a missing apostrophe ("youre" -> "you're"): almost certainly what was meant.
             val bonus = if (cost == 0) APOSTROPHE_BONUS else 0
-            Cand(form, score - cost + bonus) to cost
-        }.sortedByDescending { it.first.value }.take(MAX_SUGGESTIONS)
+            val i = en.indexOf(w)
+            val b = bn.indexOf(w)
+            val candidates = buildList {
+                if (i >= 0) add(Cand(en.formAt(i), englishValue(i, w, ctx) - cost + bonus))
+                // Banglish words are put in by autocorrect only in a Banglish sentence.
+                if (b >= 0) add(Cand(w, banglishValue(b, w, ctx) - cost, auto = ctx.lang == Lang.BANGLISH))
+                if (learned.contains(w)) add(Cand(w, LEARNED_SCORE - cost + bonus))
+            }
+            candidates.maxByOrNull { it.value }?.let { out += it to cost }
+            // Keep an English option too, so autocorrect can still use it in English.
+            if (i >= 0 && candidates.maxByOrNull { it.value }?.auto == false) {
+                out += Cand(en.formAt(i), englishValue(i, w, ctx) - cost + bonus) to cost
+            }
+        }
+        return out.sortedByDescending { it.first.value }.take(MAX_SUGGESTIONS * 2)
     }
 
-    private fun isCandidate(v: String) = indexOf(v) >= 0 || learned.contains(v)
+    private fun isCandidate(v: String) = en.indexOf(v) >= 0 || bn.indexOf(v) >= 0 || learned.contains(v)
 
     /**
      * Every string one typing mistake away from [w], with how likely that mistake is (lower
@@ -269,7 +395,17 @@ class WordEngine(context: Context) {
     }
 
     companion object {
-        private const val DICT_ASSET = "dict_en.txt"
+        private const val DICT_EN = "dict_en.txt"
+        private const val DICT_BANGLISH = "dict_banglish.txt"
+        private const val NEXT_EN = "next_en.txt"
+        private const val NEXT_BANGLISH = "next_banglish.txt"
+        /** A Banglish word this common is never autocorrected, even in an English sentence. */
+        private const val BANGLISH_KNOWN_SCORE = 520
+        private const val BANGLISH_IN_BANGLISH_BONUS = 60
+        private const val BANGLISH_IN_ENGLISH_PENALTY = 180
+        private const val ENGLISH_IN_BANGLISH_PENALTY = 120
+        /** Next-word scores above this add points to a candidate. */
+        private const val NEXT_MIN = 300
         private const val MAX_WORD = 30
         private const val MAX_SUGGESTIONS = 4
         private const val MAX_PREFIX_SCAN = 25_000

@@ -68,6 +68,7 @@ object Prefs {
     private const val KEY_PINNED_CLIPS = "pinned_clips"
     private const val KEY_KB_HEIGHT = "keyboard_height"
     private const val KEY_LABEL_SIZE = "key_label_size"
+    private const val KEY_NEXT_WORD = "next_word_suggestions"
     private const val KEY_KEY_PREVIEW = "key_preview"
     private const val KEY_ONE_HANDED = "one_handed"
     private const val MAX_PINNED = 20
@@ -168,6 +169,11 @@ object Prefs {
 
     fun wordSuggestions(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SUGGESTIONS, true)
 
+    /** After a space, guess the next word in the suggestion strip. */
+    fun nextWordSuggestions(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_NEXT_WORD, true)
+
+    fun setNextWordSuggestions(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean(KEY_NEXT_WORD, on).apply()
+
     fun setWordSuggestions(ctx: Context, on: Boolean) =
         sp(ctx).edit().putBoolean(KEY_SUGGESTIONS, on).apply()
 
@@ -179,6 +185,12 @@ object Prefs {
         counts(ctx).edit().remove(key).apply()
         val updated = learnedWords(ctx).toMutableSet()
         if (!updated.add(key)) return
+        sp(ctx).edit().putStringSet(KEY_LEARNED, updated).apply()
+    }
+
+    fun removeLearnedWord(ctx: Context, word: String) {
+        val updated = learnedWords(ctx).toMutableSet()
+        if (!updated.remove(word.lowercase())) return
         sp(ctx).edit().putStringSet(KEY_LEARNED, updated).apply()
     }
 

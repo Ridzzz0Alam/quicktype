@@ -128,6 +128,9 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var noLearning = false
     private var autocorrectOn = true
     private var suggestionsOn = true
+    private var nextWordOn = true
+    /** The last finished word of the sentence: gives autocorrect context and next-word guesses. */
+    private var contextWord: String? = null
     private class Correction(val original: String, val corrected: String, val separator: String)
     /** Set right after autocorrect, so backspace can undo it. */
     private var lastCorrection: Correction? = null
@@ -397,6 +400,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         sounds.prepare(soundStyle)
         autocorrectOn = Prefs.autocorrect(this)
         suggestionsOn = Prefs.wordSuggestions(this)
+        nextWordOn = Prefs.nextWordSuggestions(this)
         words?.setLearned(Prefs.learnedWords(this))
         customPrompts = Prefs.customPrompts(this)
         snippets = Prefs.snippets(this).associate { it.key to it.text }
@@ -1021,6 +1025,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             replaceBeforeCursor(undo.corrected + undo.separator, undo.original)
         ) {
             learnWord(undo.original)
+            contextWord = null
             currentWord.append(undo.original)
             refreshSuggestions()
             return
@@ -1060,8 +1065,12 @@ class QuickTypeKeyboardService : InputMethodService() {
             currentWord.setLength(maxOf(0, currentWord.length - deleted.length))
             refreshSuggestions()
         } else if (resume != null && deleted.isNotEmpty() && deleted == previousSeparator) {
+            contextWord = null
             currentWord.append(resume) // back at the end of the previous word
             refreshSuggestions()
+        } else {
+            contextWord = null // deleting into earlier text: no next-word guesses
+            hideSuggestions()
         }
     }
 
@@ -1115,13 +1124,15 @@ class QuickTypeKeyboardService : InputMethodService() {
         val typed = currentWord.toString()
         val analysis = lastAnalysis?.takeIf { it.typed == typed }
         val shortcut = if (wordIsShortcut) snippets[typed.lowercase()] else null
+        val prev = contextWord
         resetWordTracking()
         // ";mail" + space -> the saved text
         if (shortcut != null && replaceBeforeCursor(";$typed", shortcut + sep)) return
         if (typed.isNotEmpty() && autocorrectOn && (promptMode || fieldAllowsWords)) {
-            val fix = (analysis ?: words?.analyze(typed, deep = false))?.autocorrect
+            val fix = (analysis ?: words?.analyze(typed, deep = false, prev = prev))?.autocorrect
             if (fix != null && fix != typed && replaceBeforeCursor(typed, fix + sep)) {
                 lastCorrection = Correction(typed, fix, sep)
+                wordDone(fix, sep)
                 return
             }
         }
@@ -1131,9 +1142,50 @@ class QuickTypeKeyboardService : InputMethodService() {
         previousSeparator = sep
         when {
             // Typed faster than the full check: run it now and fix the word a moment later.
-            analysis == null && autocorrectOn && (promptMode || fieldAllowsWords) -> lateCorrect(typed, sep)
+            analysis == null && autocorrectOn && (promptMode || fieldAllowsWords) -> lateCorrect(typed, sep, prev)
             else -> noteWordKept(typed)
         }
+        wordDone(typed, sep)
+    }
+
+    /**
+     * [word] was just finished with [sep]. A space keeps the sentence going: remember the word
+     * and guess the next one. Anything else (".", ",", Enter...) starts over.
+     */
+    private fun wordDone(word: String, sep: String) {
+        contextWord = if (sep == " " && word.isNotEmpty()) word else null
+        showPredictions()
+    }
+
+    /** Next-word guesses for after [contextWord], in the suggestion strip; hidden if there are none. */
+    private fun showPredictions() {
+        val prev = contextWord
+        val engine = words
+        if (prev == null || engine == null || !suggestionsOn || !nextWordOn || !wordFeaturesActive() ||
+            currentWord.isNotEmpty()
+        ) {
+            if (currentWord.isEmpty()) hideSuggestions()
+            return
+        }
+        val guesses = engine.predict(prev).map { w ->
+            if (shift != Shift.OFF) w.replaceFirstChar { it.uppercaseChar() } else w
+        }
+        if (guesses.isEmpty()) return hideSuggestions()
+        showWordSlots(guesses.map { w -> w to { pickPrediction(w) } }, highlightFirst = false)
+    }
+
+    /** A tapped next-word guess: type it and a space, then guess the word after it. */
+    private fun pickPrediction(word: String) {
+        if (currentWord.isNotEmpty()) return
+        resetWordTracking()
+        rawCommit("$word ")
+        if (shift == Shift.ON) setShift(Shift.OFF)
+        previousWord = word
+        previousSeparator = " "
+        lastKeyWasSpace = true
+        autoSpace = true
+        contextWord = word
+        showPredictions()
     }
 
     /**
@@ -1141,11 +1193,11 @@ class QuickTypeKeyboardService : InputMethodService() {
      * and, if it finds a fix, applies it, as long as the text is still "typed + sep" followed
      * only by the word being typed now.
      */
-    private fun lateCorrect(typed: String, sep: String) {
+    private fun lateCorrect(typed: String, sep: String, prev: String?) {
         val engine = words ?: return
         runCatching {
             suggestExecutor.execute {
-                val fix = engine.analyze(typed, deep = true).autocorrect
+                val fix = engine.analyze(typed, deep = true, prev = prev).autocorrect
                 main.post {
                     if (fix == null || fix == typed) return@post noteWordKept(typed)
                     if (lastCorrection != null || !(promptMode || fieldAllowsWords)) return@post
@@ -1273,6 +1325,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun resetWordTracking() {
+        contextWord = null
         currentWord.setLength(0)
         wordIsShortcut = false
         shortcutStart = false
@@ -1294,19 +1347,20 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun refreshSuggestions() {
         val typed = currentWord.toString()
         val engine = words
+        val prev = contextWord
         val gen = suggestGen.incrementAndGet()
         if (wordIsShortcut && typed.isNotEmpty()) {
             val matches = snippets.entries.filter { it.key.startsWith(typed.lowercase()) }.take(3)
             if (matches.isNotEmpty()) return showShortcutSuggestions(typed, matches)
         }
         if (typed.isEmpty() || engine == null || !wordFeaturesActive()) {
-            hideSuggestions()
+            if (typed.isEmpty() && prev != null) showPredictions() else hideSuggestions()
             return
         }
         runCatching {
             suggestExecutor.execute {
                 if (suggestGen.get() != gen) return@execute // already typed more
-                val result = engine.analyze(typed, deep = true)
+                val result = engine.analyze(typed, deep = true, prev = prev)
                 main.post {
                     if (suggestGen.get() != gen) return@post
                     lastAnalysis = result
@@ -1317,6 +1371,18 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun showSuggestions(r: WordEngine.Result) {
+        // The word as typed (in quotes when space will change it) | best | next
+        val typedLabel = if (r.autocorrect != null) "\u201C${r.typed}\u201D" else r.typed
+        val items = mutableListOf<Pair<String, () -> Unit>>(typedLabel to { pickSuggestion(r.typed, keepTyped = true) })
+        r.suggestions.take(2).forEach { w -> items += w to { pickSuggestion(w, keepTyped = false) } }
+        showWordSlots(items, highlightFirst = false, highlight = r.autocorrect?.takeIf { it == r.suggestions.firstOrNull() })
+    }
+
+    /**
+     * Three word slots in the suggestion strip (empty ones are left blank). [highlight] or, with
+     * [highlightFirst], the first word is shown in orange as the one space will use.
+     */
+    private fun showWordSlots(items: List<Pair<String, () -> Unit>>, highlightFirst: Boolean, highlight: String? = null) {
         if (!::suggestionStrip.isInitialized) return
         val strip = suggestionStrip
         val p = palette
@@ -1350,12 +1416,10 @@ class QuickTypeKeyboardService : InputMethodService() {
                 }
             })
         }
-        // The word as typed (in quotes when space will change it) | best | next
-        val typedLabel = if (r.autocorrect != null) "\u201C${r.typed}\u201D" else r.typed
-        slot(typedLabel, false) { pickSuggestion(r.typed, keepTyped = true) }
-        val others = r.suggestions.take(2)
-        others.forEachIndexed { i, w -> slot(w, i == 0 && w == r.autocorrect) { pickSuggestion(w, keepTyped = false) } }
-        repeat(2 - others.size) { slot("", false, null) }
+        items.take(3).forEachIndexed { i, (label, onClick) ->
+            slot(label, (highlightFirst && i == 0) || (highlight != null && label == highlight), onClick)
+        }
+        repeat(3 - minOf(3, items.size)) { slot("", false, null) }
 
         if (strip.visibility != View.VISIBLE) {
             if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) stripHeight = toolbarScroll.height
@@ -1426,6 +1490,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
         lastKeyWasSpace = true
         autoSpace = true
+        contextWord = if (keepTyped) typed else word
+        showPredictions()
     }
 
     /** Length (in UTF-16 units) of the last user-visible character of [text]. */

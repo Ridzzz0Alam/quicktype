@@ -1607,31 +1607,37 @@ class SettingsActivity : Activity() {
             styledSwitch(p, Prefs.wordSuggestions(this)) { Prefs.setWordSuggestions(this, it) },
         ))
         typingCard.addView(divider())
-        // The user's own words (kept after a correction, or typed 5 times) stay on this phone; this forgets them.
-        val learnedCount = Prefs.learnedWords(this).size
-        if (learnedCount > 0) {
-            typingCard.addView(TextView(this).apply {
-                text = "Your dictionary: $learnedCount word${if (learnedCount == 1) "" else "s"} · Tap to forget"
-                setTextColor(p.brandStart)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                background = ThemePalette.selectableRounded(
-                    this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 10f,
-                )
-                setPadding(dp(12), dp(9), dp(12), dp(9))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(8); bottomMargin = dp(8) }
-                setOnClickListener {
-                    Prefs.clearLearnedWords(this@SettingsActivity)
-                    text = "Your words forgotten"
-                    setTextColor(p.textMuted)
-                    background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 10f)
-                    isClickable = false
-                }
-            })
-            typingCard.addView(divider())
+        typingCard.addView(typingRow(
+            R.drawable.ic_suggestions, "Next-word suggestions",
+            mutedText("After a space, guesses your next word (English and Banglish); tap one to add it"),
+            styledSwitch(p, Prefs.nextWordSuggestions(this)) { Prefs.setNextWordSuggestions(this, it) },
+        ))
+        typingCard.addView(divider())
+        // The user's own words (kept after a correction, or typed 5 times, or added here) stay
+        // on this phone. The row opens an editor; nothing is deleted from here.
+        val dictSub = mutedText("")
+        fun updateDictRow() {
+            val n = Prefs.learnedWords(this).size
+            dictSub.text = if (n == 0) "Add words you don't want corrected" else
+                "$n word${if (n == 1) "" else "s"} · view, add, edit or remove"
         }
+        updateDictRow()
+        val dictRow = typingRow(
+            R.drawable.ic_dictionary, "My dictionary", dictSub,
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                setColorFilter(p.textMuted)
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            },
+        ).apply {
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 12f,
+            )
+            contentDescription = "My dictionary"
+            setOnClickListener { showDictionarySheet(p) { updateDictRow() } }
+        }
+        typingCard.addView(dictRow)
+        typingCard.addView(divider())
         typingCard.addView(typingRow(
             R.drawable.ic_clipboard, "Clipboard history",
             mutedText("Keeps your last 25 copied texts, only on this phone"),
@@ -3187,6 +3193,331 @@ class SettingsActivity : Activity() {
             }
         })
         sheet.addView(buttons)
+        applyBottomSheetInsets(sheet, dp(24))
+        dialog.setContentView(sheet)
+        dialog.show()
+    }
+
+    /**
+     * The user's own words: add, edit, remove one at a time (with Undo), or forget them all
+     * after a confirmation. [onChanged] runs after every change.
+     */
+    private fun showDictionarySheet(p: AppPalette, onChanged: () -> Unit) {
+        val dialog = createBottomSheetDialog()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(18), dp(12), dp(18), dp(20))
+        }
+        sheet.addView(dragHandle(p))
+        sheet.addView(TextView(this).apply {
+            text = "My dictionary"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        })
+        sheet.addView(TextView(this).apply {
+            text = "Your words are never autocorrected and are suggested while you type. " +
+                "Words you keep typing are added by themselves."
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(2); bottomMargin = dp(12) }
+        })
+
+        // Add / edit box
+        var editing: String? = null // the word being edited, or null when adding
+        val input = EditText(this).apply {
+            hint = "Add a word"
+            setSingleLine()
+            setTextColor(p.textPrimary)
+            setHintTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, stroke = p.cardBorder, radiusDp = 12f)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val saveBtn = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(p.onBrand)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 12f)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) }
+        }
+        val cancelEdit = TextView(this).apply {
+            text = "Cancel"
+            gravity = Gravity.CENTER
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(10), dp(11), dp(4), dp(11))
+            visibility = View.GONE
+        }
+        sheet.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(input)
+            addView(saveBtn)
+            addView(cancelEdit)
+        })
+        val message = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            visibility = View.GONE
+            setPadding(dp(4), dp(6), dp(4), 0)
+        }
+        sheet.addView(message)
+
+        // Undo bar for the last removal
+        val undoBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 12f)
+            setPadding(dp(14), dp(8), dp(8), dp(8))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val undoText = TextView(this).apply {
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val undoBtn = TextView(this).apply {
+            text = "Undo"
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        undoBar.addView(undoText)
+        undoBar.addView(undoBtn)
+        sheet.addView(undoBar)
+
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val listScroll = MaxHeightScrollView(this, (resources.displayMetrics.heightPixels * 0.42f).toInt()).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        sheet.addView(listScroll)
+
+        val forgetAll = TextView(this).apply {
+            text = "Forget all words"
+            gravity = Gravity.CENTER
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = p.pillBg, pressedFill = p.divider, radiusDp = 20f,
+            )
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        }
+        sheet.addView(forgetAll)
+
+        fun showMessage(text: String?, error: Boolean = false) {
+            message.visibility = if (text == null) View.GONE else View.VISIBLE
+            message.text = text.orEmpty()
+            message.setTextColor(if (error) p.brandStart else p.textMuted)
+        }
+
+        fun setMode(word: String?) {
+            editing = word
+            saveBtn.text = if (word == null) "Add" else "Save"
+            cancelEdit.visibility = if (word == null) View.GONE else View.VISIBLE
+            input.hint = if (word == null) "Add a word" else "Edit word"
+            input.setText(word.orEmpty())
+            input.setSelection(input.text.length)
+            showMessage(null)
+        }
+
+        lateinit var refresh: () -> Unit
+        val hideUndo = Runnable { undoBar.visibility = View.GONE }
+
+        refresh = {
+            val words = Prefs.learnedWords(this).sorted()
+            list.removeAllViews()
+            if (words.isEmpty()) {
+                list.addView(TextView(this).apply {
+                    text = "No words yet"
+                    setTextColor(p.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(18), 0, dp(18))
+                })
+            }
+            words.forEachIndexed { i, w ->
+                if (i > 0) list.addView(View(this).apply {
+                    setBackgroundColor(p.divider)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                })
+                list.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(2), 0, dp(2))
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = w
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    fun iconButton(res: Int, desc: String, onClick: () -> Unit) = ImageView(this@SettingsActivity).apply {
+                        setImageResource(res)
+                        setColorFilter(p.textMuted)
+                        contentDescription = desc
+                        setPadding(dp(11), dp(11), dp(11), dp(11))
+                        background = ThemePalette.selectableRounded(
+                            this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 20f,
+                        )
+                        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+                        setOnClickListener { onClick() }
+                    }
+                    addView(iconButton(R.drawable.ic_pencil, "Edit $w") {
+                        setMode(w)
+                        input.requestFocus()
+                        getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                            ?.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                    })
+                    addView(iconButton(R.drawable.ic_close, "Remove $w") {
+                        Prefs.removeLearnedWord(this@SettingsActivity, w)
+                        if (editing == w) setMode(null)
+                        undoText.text = "Removed \"$w\""
+                        undoBtn.setOnClickListener {
+                            Prefs.addLearnedWord(this@SettingsActivity, w)
+                            undoBar.visibility = View.GONE
+                            refresh()
+                            onChanged()
+                        }
+                        undoBar.visibility = View.VISIBLE
+                        undoBar.removeCallbacks(hideUndo)
+                        undoBar.postDelayed(hideUndo, 6000)
+                        refresh()
+                        onChanged()
+                    })
+                })
+            }
+            forgetAll.visibility = if (words.size > 1) View.VISIBLE else View.GONE
+        }
+
+        fun save() {
+            val word = input.text.toString().trim()
+            val key = word.lowercase()
+            when {
+                word.isEmpty() -> return
+                word.length > 30 -> return showMessage("That's too long for one word", error = true)
+                !word.all { it.isLetter() || it == '\'' } || word.startsWith('\'') ->
+                    return showMessage("Use letters only (an apostrophe is fine), one word at a time", error = true)
+            }
+            val old = editing
+            if (key != old && key in Prefs.learnedWords(this)) {
+                return showMessage("\"$key\" is already in your dictionary", error = true)
+            }
+            if (old != null && old != key) Prefs.removeLearnedWord(this, old)
+            Prefs.addLearnedWord(this, key)
+            setMode(null)
+            showMessage(if (old == null) "Added \"$key\"" else "Saved \"$key\"")
+            refresh()
+            onChanged()
+        }
+        saveBtn.setOnClickListener { save() }
+        cancelEdit.setOnClickListener { setMode(null) }
+        input.setOnEditorActionListener { _, _, _ -> save(); true }
+        forgetAll.setOnClickListener {
+            val n = Prefs.learnedWords(this).size
+            confirmSheet(
+                p,
+                title = "Forget all $n words?",
+                message = "Every word in your dictionary will be removed from this phone. This can't be undone.",
+                confirmLabel = "Forget all",
+            ) {
+                Prefs.clearLearnedWords(this)
+                setMode(null)
+                undoBar.visibility = View.GONE
+                refresh()
+                onChanged()
+            }
+        }
+
+        setMode(null)
+        refresh()
+        applyBottomSheetInsets(sheet, dp(20))
+        dialog.setContentView(wrapInSheetScroll(sheet))
+        dialog.show()
+    }
+
+    /** A small sheet asking to confirm something that can't be undone. */
+    private fun confirmSheet(p: AppPalette, title: String, message: String, confirmLabel: String, onConfirm: () -> Unit) {
+        val dialog = createBottomSheetDialog()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+        }
+        sheet.addView(dragHandle(p))
+        sheet.addView(TextView(this).apply {
+            text = title
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        })
+        sheet.addView(TextView(this).apply {
+            text = message
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4); bottomMargin = dp(18) }
+        })
+        sheet.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Keep"
+                gravity = Gravity.CENTER
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = ThemePalette.selectableRounded(
+                    this@SettingsActivity, fill = p.pillBg, pressedFill = p.divider, radiusDp = 22f,
+                )
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                setOnClickListener { dialog.dismiss() }
+            })
+            addView(TextView(this@SettingsActivity).apply {
+                text = confirmLabel
+                gravity = Gravity.CENTER
+                setTextColor(p.onBrand)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 22f)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+                setOnClickListener {
+                    onConfirm()
+                    dialog.dismiss()
+                }
+            })
+        })
         applyBottomSheetInsets(sheet, dp(24))
         dialog.setContentView(sheet)
         dialog.show()

@@ -48,7 +48,7 @@ toolbar (Polish, Formal, Friendly, Shorter, Fix typos, Undo) and voice typing. R
 | `SettingsActivity.kt` | The app's home and setup screen, and the Keyboard Settings sheet |
 | `ThemePalette.kt` | Light and dark palettes, and drawables |
 | `Prefs.kt` | SharedPreferences settings and stats |
-| `WordEngine.kt` | Offline autocorrect and word suggestions (word list: `assets/dict_en.txt`, built by `tools/build_dictionary.py`) |
+| `WordEngine.kt` | Offline autocorrect, word suggestions and next-word guesses, English and Banglish (`assets/dict_*.txt`, `next_*.txt`, built by `tools/build_dictionary.py` and `tools/build_wordlists.py`; sources in `tools/DATA-SOURCES.md`) |
 
 ## Build and test
 

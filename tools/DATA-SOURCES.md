@@ -1,0 +1,17 @@
+# Word data sources
+
+`tools/build_wordlists.py` builds `app/src/main/assets/dict_en.txt` (scores), `next_en.txt`,
+`dict_banglish.txt` and `next_banglish.txt` from the data below. The downloads are not kept in the
+repository; fetch them into one folder and pass it to the script.
+
+| Data | Used for | Where | Licence |
+|---|---|---|---|
+| SCOWL word lists | English words (`tools/build_dictionary.py`) | http://wordlist.aspell.net/ | see `assets/SCOWL-LICENSE.txt` |
+| FrequencyWords, `en_50k.txt` (OpenSubtitles 2018), by Hermit Dave | How common each English word is | https://github.com/hermitdave/FrequencyWords | data CC BY-SA 4.0 |
+| Tatoeba English sentences (`eng_sentences.tsv.bz2`) | English next-word guesses | https://tatoeba.org/en/downloads | CC BY 2.0 FR |
+| Dakshina dataset v1.0, Bengali (`bn/lexicons`, `bn/romanized`), Google Research | Banglish words and next words | https://github.com/google-research-datasets/dakshina | CC BY-SA 4.0 |
+
+The everyday chat Banglish words and phrases listed in `build_wordlists.py` were written for this app.
+
+`dict_en.txt` scores, `next_en.txt`, `dict_banglish.txt` and `next_banglish.txt` are derived from
+the CC BY-SA 4.0 and CC BY 2.0 FR data above, and are shared under CC BY-SA 4.0.
