@@ -67,6 +67,8 @@ object Prefs {
     private const val KEY_SNIPPETS = "text_snippets"
     private const val KEY_PINNED_CLIPS = "pinned_clips"
     private const val KEY_KB_HEIGHT = "keyboard_height"
+    private const val KEY_LABEL_SIZE = "key_label_size"
+    private const val KEY_KEY_PREVIEW = "key_preview"
     private const val KEY_ONE_HANDED = "one_handed"
     private const val MAX_PINNED = 20
 
@@ -301,6 +303,17 @@ object Prefs {
 
     fun setKeyboardHeight(ctx: Context, percent: Int) =
         sp(ctx).edit().putInt(KEY_KB_HEIGHT, percent.coerceIn(80, 130)).apply()
+
+    /** Size of the key letters, symbols, icons and suggestions, in percent of normal (80..150). */
+    fun keyLabelSize(ctx: Context): Int = sp(ctx).getInt(KEY_LABEL_SIZE, 100)
+
+    fun setKeyLabelSize(ctx: Context, percent: Int) =
+        sp(ctx).edit().putInt(KEY_LABEL_SIZE, percent.coerceIn(80, 150)).apply()
+
+    /** Show the pressed letter in a bubble above the key. */
+    fun keyPreview(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_KEY_PREVIEW, true)
+
+    fun setKeyPreview(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean(KEY_KEY_PREVIEW, on).apply()
 
     fun oneHanded(ctx: Context): OneHanded =
         runCatching { OneHanded.valueOf(sp(ctx).getString(KEY_ONE_HANDED, "") ?: "") }.getOrDefault(OneHanded.OFF)

@@ -8,6 +8,11 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.os.SystemClock
+import android.widget.TextView
 import android.view.HapticFeedbackConstants
 import android.view.ViewConfiguration
 import android.util.AttributeSet
@@ -28,6 +33,8 @@ class KeyAction(
     val onAlternate: ((String) -> Unit)? = null,
     /** Horizontal slide on the key (space bar): called with whole steps, negative = left. */
     val onSlide: ((Int) -> Unit)? = null,
+    /** Show the key's label in a bubble above it while pressed (letters, digits, symbols). */
+    val preview: Boolean = false,
     val onCommit: () -> Unit,
 )
 
@@ -40,7 +47,9 @@ class KeyAction(
  *   key is typed immediately - fast typists overlap taps all the time.
  * - Sliding a little while lifting moves to the key under the finger instead of
  *   cancelling the tap, as a normal button would.
- * - Press feedback (sound/haptic) happens on finger-down, the moment you touch.
+ * - Press feedback (sound/haptic) happens on finger-down, the moment you touch. The pressed
+ *   colour stays at least [MIN_PRESSED_MS] so even very quick taps show, and the letter pops up
+ *   in a bubble above the key (drawn in [previewHost]'s overlay, so it can go above the keys).
  * - Holding a key with [KeyAction.alternates] opens an accent strip; slide to pick, lift to type.
  * - Sliding sideways on a key with [KeyAction.onSlide] (space) moves the cursor instead of typing.
  *
@@ -66,6 +75,26 @@ class KeyTouchLayout @JvmOverloads constructor(
     var popupText = Color.WHITE
     var popupSelectedFill = Color.rgb(0xFF, 0x7A, 0x1A)
     var popupSelectedText = Color.WHITE
+
+    /** Letter bubble above the pressed key. */
+    var previewEnabled = true
+    var previewTextSize = 30f * resources.displayMetrics.scaledDensity
+    /** The view whose overlay the bubble is drawn in: the whole keyboard, so the top row's bubble fits. */
+    var previewHost: View? = null
+        set(value) {
+            if (field === value) return
+            field?.overlay?.remove(preview)
+            field = value
+            value?.overlay?.add(preview)
+        }
+    private val preview = KeyPreview()
+    private val hidePreviewRunnable = Runnable { preview.hide() }
+    private val hostLoc = IntArray(2)
+    private val keyLoc = IntArray(2)
+
+    /** key -> when it was pressed, and its pending un-press (see [MIN_PRESSED_MS]). */
+    private val pressedAt = HashMap<View, Long>()
+    private val unpress = HashMap<View, Runnable>()
 
     /** pointer id -> key currently under that finger */
     private val pointers = SparseArray<View>()
@@ -123,7 +152,7 @@ class KeyTouchLayout @JvmOverloads constructor(
                 val key = findKey(ev.getX(idx), ev.getY(idx)) ?: return true
                 val action = actionOf(key) ?: return true
                 pointers.put(ev.getPointerId(idx), key)
-                key.isPressed = true
+                press(key, action)
                 gesturePointer = ev.getPointerId(idx)
                 downX = ev.getX(idx)
                 downY = ev.getY(idx)
@@ -164,9 +193,10 @@ class KeyTouchLayout @JvmOverloads constructor(
                     }
                     if (action.repeats) continue // keep deleting while held
                     val under = findKey(x, y) ?: continue
-                    if (under !== current && actionOf(under) != null) {
-                        current.isPressed = false
-                        under.isPressed = true
+                    val underAction = actionOf(under)
+                    if (under !== current && underAction != null) {
+                        unpressNow(current)
+                        press(under, underAction)
                         pointers.put(id, under)
                         if (id == gesturePointer) removeCallbacks(showPopupRunnable)
                     }
@@ -192,6 +222,14 @@ class KeyTouchLayout @JvmOverloads constructor(
         pointers.clear()
         endGesture()
         active.forEach { key -> actionOf(key)?.let { release(key, it, commit = false) } }
+        unpress.forEach { (key, r) ->
+            removeCallbacks(r)
+            key.isPressed = false
+        }
+        unpress.clear()
+        pressedAt.clear()
+        removeCallbacks(hidePreviewRunnable)
+        preview.hide()
     }
 
     override fun removeAllViews() {
@@ -245,6 +283,7 @@ class KeyTouchLayout @JvmOverloads constructor(
         popupItems = items
         popupSelected = 0
         popupKey = key
+        preview.hide() // the accent strip takes over
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         invalidate()
     }
@@ -284,8 +323,109 @@ class KeyTouchLayout @JvmOverloads constructor(
     }
 
     private fun release(key: View, action: KeyAction, commit: Boolean) {
-        key.isPressed = false
+        unpressLater(key)
         listener?.onKeyUp(key, action, commit)
+    }
+
+    private fun press(key: View, action: KeyAction) {
+        unpress.remove(key)?.let { removeCallbacks(it) }
+        key.isPressed = true
+        pressedAt[key] = SystemClock.uptimeMillis()
+        if (previewEnabled && action.preview) showPreview(key)
+    }
+
+    private fun unpressNow(key: View) {
+        unpress.remove(key)?.let { removeCallbacks(it) }
+        pressedAt.remove(key)
+        key.isPressed = false
+        if (preview.key === key) preview.hide()
+    }
+
+    /** Lifts [key], but not before it has looked pressed for [MIN_PRESSED_MS]. */
+    private fun unpressLater(key: View) {
+        val held = SystemClock.uptimeMillis() - (pressedAt.remove(key) ?: 0L)
+        val wait = MIN_PRESSED_MS - held
+        if (wait <= 0) {
+            key.isPressed = false
+        } else {
+            val r = Runnable {
+                unpress.remove(key)
+                key.isPressed = false
+            }
+            unpress[key] = r
+            postDelayed(r, wait)
+        }
+        if (preview.key === key) {
+            removeCallbacks(hidePreviewRunnable)
+            postDelayed(hidePreviewRunnable, maxOf(wait, PREVIEW_LINGER_MS))
+        }
+    }
+
+    private fun showPreview(key: View) {
+        val host = previewHost ?: return
+        val label = (key as? TextView)?.text?.toString()
+        if (label.isNullOrEmpty() || label.length > 2) return
+        removeCallbacks(hidePreviewRunnable)
+        host.getLocationInWindow(hostLoc)
+        key.getLocationInWindow(keyLoc)
+        val x = (keyLoc[0] - hostLoc[0]).toFloat()
+        val y = (keyLoc[1] - hostLoc[1]).toFloat()
+        val d = resources.displayMetrics.density
+        val w = key.width + 8f * d
+        val h = key.height * 1.15f + 4f * d
+        var left = x + key.width / 2f - w / 2f
+        left = left.coerceIn(0f, (host.width - w).coerceAtLeast(0f))
+        val top = (y - h - 2f * d).coerceAtLeast(0f)
+        preview.show(key, label, RectF(left, top, left + w, top + h), host)
+    }
+
+    /** The letter bubble. Lives in the host's overlay so it may draw above this layout. */
+    private inner class KeyPreview : Drawable() {
+        var key: View? = null
+        private var label = ""
+        private val box = RectF()
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT
+        }
+
+        fun show(key: View, label: String, at: RectF, host: View) {
+            this.key = key
+            this.label = label
+            box.set(at)
+            setBounds(0, 0, host.width, host.height)
+            invalidateSelf()
+        }
+
+        fun hide() {
+            if (key == null) return
+            key = null
+            invalidateSelf()
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (key == null) return
+            val d = resources.displayMetrics.density
+            val r = 10f * d
+            fill.color = Color.argb(70, 0, 0, 0)
+            canvas.drawRoundRect(box.left, box.top + 2 * d, box.right, box.bottom + 3 * d, r, r, fill)
+            fill.color = popupFill
+            canvas.drawRoundRect(box, r, r, fill)
+            stroke.color = popupStroke
+            stroke.strokeWidth = 1.2f * d
+            canvas.drawRoundRect(box, r, r, stroke)
+            text.color = popupText
+            text.textSize = previewTextSize
+            val baseline = box.centerY() - (text.descent() + text.ascent()) / 2f
+            canvas.drawText(label, box.centerX(), baseline, text)
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     /** The key containing (x, y), or else the closest one - so gaps between keys still type. */
@@ -335,6 +475,10 @@ class KeyTouchLayout @JvmOverloads constructor(
     }
 
     companion object {
+        /** A tap shorter than this still shows the pressed colour this long. */
+        const val MIN_PRESSED_MS = 80L
+        const val PREVIEW_LINGER_MS = 70L
+
         fun setAction(view: View, action: KeyAction) = view.setTag(R.id.key_action, action)
         fun actionOf(view: View): KeyAction? = view.getTag(R.id.key_action) as? KeyAction
     }

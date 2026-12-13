@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sticker with a peeled corner (original drawing) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M8,3.5h8a4.5,4.5 0,0 1,4.5 4.5v5.5l-7,7h-5.5a4.5,4.5 0,0 1,-4.5 -4.5v-8a4.5,4.5 0,0 1,4.5 -4.5z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M20.5,13.5h-4a3,3 0,0 0,-3 3v4" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M8.5,12.5c1,1.3 3,1.3 4,0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9,9m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13,9m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+</vector>

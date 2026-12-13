@@ -2243,6 +2243,94 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(6); bottomMargin = dp(12) }
         })
+
+        // Letter size: key letters, symbols, icons and suggestions.
+        val sizeValue = TextView(this).apply {
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        fun sizeWord(v: Int) = when {
+            v < 92 -> "Small · $v%"
+            v <= 108 -> "Normal · $v%"
+            v <= 128 -> "Large · $v%"
+            else -> "Extra large · $v%"
+        }
+        val sample = TextView(this).apply {
+            text = "Aa"
+            setTextColor(p.textPrimary)
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT
+            layoutParams = LinearLayout.LayoutParams(dp(56), LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        fun showSize(v: Int) {
+            sizeValue.text = sizeWord(v)
+            sample.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f * v / 100f)
+        }
+        val sizeStart = Prefs.keyLabelSize(this)
+        showSize(sizeStart)
+        card.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Key letter size"
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(sizeValue)
+        })
+        card.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(2); bottomMargin = dp(12) }
+            addView(SeekBar(this@SettingsActivity).apply {
+                max = 70 // 80%..150%
+                progress = sizeStart - 80
+                progressTintList = ColorStateList.valueOf(p.brandStart)
+                thumbTintList = ColorStateList.valueOf(p.brandStart)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, v: Int, fromUser: Boolean) = showSize(80 + v)
+                    override fun onStartTrackingTouch(bar: SeekBar) {}
+                    override fun onStopTrackingTouch(bar: SeekBar) {
+                        Prefs.setKeyLabelSize(this@SettingsActivity, 80 + bar.progress)
+                    }
+                })
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(sample)
+        })
+
+        // Letter bubble above the pressed key.
+        card.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@SettingsActivity).apply {
+                    text = "Letter pop-up on key press"
+                    setTextColor(p.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+                addView(TextView(this@SettingsActivity).apply {
+                    text = "Shows the letter you hit in a bubble above the key"
+                    setTextColor(p.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                })
+            })
+            addView(styledSwitch(p, Prefs.keyPreview(this@SettingsActivity)) { on ->
+                Prefs.setKeyPreview(this@SettingsActivity, on)
+            })
+        })
+
         card.addView(TextView(this).apply {
             text = "One-handed mode"
             setTextColor(p.textPrimary)
@@ -2716,7 +2804,41 @@ class SettingsActivity : Activity() {
         }.start()
     }
 
-    /** Section of the Keyboard Settings sheet: add stickers/GIFs, tap one to delete it. */
+    /** Decodes sticker thumbnails off the UI thread, two at a time, and keeps recent ones. */
+    private val thumbExecutor by lazy { java.util.concurrent.Executors.newFixedThreadPool(2) }
+    private val thumbCache = android.util.LruCache<String, android.graphics.Bitmap>(240)
+
+    private fun loadThumb(file: java.io.File, sizePx: Int, into: ImageView) {
+        val key = file.path + "@" + sizePx
+        into.tag = key
+        thumbCache.get(key)?.let { return into.setImageBitmap(it) }
+        into.setImageDrawable(null)
+        thumbExecutor.execute {
+            val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.path, opts)
+            opts.inSampleSize = maxOf(1, maxOf(opts.outWidth, opts.outHeight) / (sizePx * 2))
+            opts.inJustDecodeBounds = false
+            val bmp = android.graphics.BitmapFactory.decodeFile(file.path, opts) ?: return@execute
+            thumbCache.put(key, bmp)
+            runOnUiThread { if (into.tag == key) into.setImageBitmap(bmp) }
+        }
+    }
+
+    /** A rounded sticker tile. */
+    private fun stickerTile(p: AppPalette, sizePx: Int): ImageView = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(5), dp(5), dp(5), dp(5))
+        background = ThemePalette.selectableRounded(
+            this@SettingsActivity, fill = p.inputBg, pressedFill = p.pillBg, radiusDp = 12f,
+        )
+        clipToOutline = true
+        layoutParams = LinearLayout.LayoutParams(0, sizePx, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+    }
+
+    /**
+     * Section of the Keyboard Settings sheet: a compact summary (count, one row of previews,
+     * add buttons). The full list, where stickers are deleted, opens in its own sheet.
+     */
     private fun stickerSection(p: AppPalette): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2726,92 +2848,260 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
         }
-        val info = TextView(this).apply {
+
+        // Header: icon, title + count, Manage
+        val subtitle = TextView(this).apply {
             setTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }
-        val addBtn = TextView(this).apply {
-            text = "+  Add from phone"
-            gravity = Gravity.CENTER
-            setTextColor(p.onBrand)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 22f)
-            setPadding(dp(16), dp(11), dp(16), dp(11))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10); bottomMargin = dp(10) }
-            setOnClickListener { openStickerPicker() }
-        }
-        val folderBtn = TextView(this).apply {
-            text = "Import a folder (e.g. WhatsApp Stickers)"
-            gravity = Gravity.CENTER
+        val manage = TextView(this).apply {
+            text = "Manage"
             setTextColor(p.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             background = ThemePalette.selectableRounded(
-                this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, stroke = p.brandBorder, radiusDp = 22f,
+                this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 16f,
             )
-            setPadding(dp(16), dp(11), dp(16), dp(11))
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            setOnClickListener { showManageStickersSheet(p) }
+        }
+        card.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(iconBadge(R.drawable.ic_sticker, p))
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@SettingsActivity).apply {
+                    text = "Your stickers"
+                    setTextColor(p.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+                addView(subtitle)
+            })
+            addView(manage)
+        })
+
+        // One row of previews; the last tile says how many more there are.
+        val previewCount = 5
+        val tileSize = dp(52)
+        val previews = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-            setOnClickListener { openStickerFolderPicker() }
+            ).apply { topMargin = dp(12) }
         }
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        card.addView(info)
-        card.addView(addBtn)
-        card.addView(folderBtn)
-        card.addView(grid)
+        val empty = TextView(this).apply {
+            text = "Add your own stickers and GIFs; they show up on the keyboard under the emoji key " +
+                "(Stickers / GIF). You can also share an image to \"Save to QuickType\" from any app."
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        card.addView(previews)
+        card.addView(empty)
+
+        // Add buttons, side by side
+        fun button(label: String, filled: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(if (filled) p.onBrand else p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            background = if (filled) {
+                ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 20f)
+            } else {
+                ThemePalette.selectableRounded(
+                    this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, stroke = p.brandBorder, radiusDp = 20f,
+                )
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setOnClickListener { onClick() }
+        }
+        card.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            addView(button("+  Add images", filled = true) { openStickerPicker() },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+            addView(button("Import a folder", filled = false) { openStickerFolderPicker() },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
+        })
 
         fun refresh() {
-            val files = StickerStore.list(this, gifs = false) + StickerStore.list(this, gifs = true)
-            info.text = if (files.isEmpty()) {
-                "Add your own stickers and GIFs to the keyboard (😀 key, then Stickers / GIF). You can also share any " +
-                    "image or GIF to \"Save to QuickType\" from another app."
-            } else {
-                "${files.size} saved · tap one to delete it. Share images to \"Save to QuickType\" to add more."
+            val stickers = StickerStore.list(this, gifs = false)
+            val gifs = StickerStore.list(this, gifs = true)
+            val all = stickers + gifs
+            subtitle.text = when {
+                all.isEmpty() -> "None yet"
+                gifs.isEmpty() -> "${stickers.size} saved"
+                stickers.isEmpty() -> "${gifs.size} GIFs saved"
+                else -> "${stickers.size} stickers · ${gifs.size} GIFs"
             }
+            manage.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+            empty.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
+            previews.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+            previews.removeAllViews()
+            if (all.isEmpty()) return
+            val extra = all.size - previewCount
+            val shown = if (extra > 0) all.take(previewCount - 1) else all
+            shown.forEach { file ->
+                previews.addView(stickerTile(p, tileSize).apply {
+                    contentDescription = "Sticker"
+                    loadThumb(file, tileSize, this)
+                    setOnClickListener { showManageStickersSheet(p) }
+                })
+            }
+            if (extra > 0) {
+                previews.addView(TextView(this).apply {
+                    text = "+${extra + 1}"
+                    gravity = Gravity.CENTER
+                    setTextColor(p.brandStart)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = ThemePalette.selectableRounded(
+                        this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 12f,
+                    )
+                    contentDescription = "Show all stickers"
+                    layoutParams = LinearLayout.LayoutParams(0, tileSize, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                    setOnClickListener { showManageStickersSheet(p) }
+                })
+            }
+            repeat(previewCount - previews.childCount) {
+                previews.addView(View(this), LinearLayout.LayoutParams(0, tileSize, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+        }
+        refresh()
+        refreshStickerGrid = {
+            refresh()
+            refreshManageSheet?.invoke()
+        }
+        return card
+    }
+
+    private var refreshManageSheet: (() -> Unit)? = null
+
+    /** All saved stickers and GIFs, in tabs. Tap one to delete it. */
+    private fun showManageStickersSheet(p: AppPalette) {
+        val dialog = createBottomSheetDialog()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        sheet.addView(dragHandle(p))
+        sheet.addView(TextView(this).apply {
+            text = "Your stickers"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        })
+        sheet.addView(TextView(this).apply {
+            text = "Tap one to delete it"
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(2); bottomMargin = dp(12) }
+        })
+
+        // Stickers / GIFs tabs
+        var showGifs = false
+        val segment = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 20f)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val tabs = listOf(false, true).map { gifs ->
+            TextView(this).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(0, dp(8), 0, dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }.also { segment.addView(it) } to gifs
+        }
+        sheet.addView(segment)
+
+        val columns = 5
+        val tileSize = ((resources.displayMetrics.widthPixels - dp(32)) / columns) - dp(6)
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val gridScroll = MaxHeightScrollView(this, (resources.displayMetrics.heightPixels * 0.62f).toInt()).apply {
+            isVerticalScrollBarEnabled = false
+            addView(grid)
+        }
+        sheet.addView(gridScroll)
+
+        fun refresh() {
+            val stickers = StickerStore.list(this, gifs = false)
+            val gifs = StickerStore.list(this, gifs = true)
+            tabs.forEach { (tv, isGifs) ->
+                val on = isGifs == showGifs
+                tv.text = if (isGifs) "GIFs · ${gifs.size}" else "Stickers · ${stickers.size}"
+                tv.background = if (on) ThemePalette.orangeGradient(this, p, radiusDp = 16f) else null
+                tv.setTextColor(if (on) p.onBrand else p.textMuted)
+                tv.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+            val files = if (showGifs) gifs else stickers
             grid.removeAllViews()
-            val size = dp(64)
-            files.chunked(4).forEach { rowFiles ->
+            if (files.isEmpty()) {
+                grid.addView(TextView(this).apply {
+                    text = if (showGifs) "No GIFs yet" else "No stickers yet"
+                    setTextColor(p.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(30), 0, dp(30))
+                })
+                return
+            }
+            files.chunked(columns).forEach { rowFiles ->
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 rowFiles.forEach { file ->
-                    val iv = ImageView(this).apply {
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        setPadding(dp(4), dp(4), dp(4), dp(4))
-                        background = ThemePalette.selectableRounded(
-                            this@SettingsActivity, fill = p.inputBg, pressedFill = p.pillBg, radiusDp = 12f,
-                        )
-                        clipToOutline = true
-                        layoutParams = LinearLayout.LayoutParams(0, size, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-                        contentDescription = "Sticker"
+                    row.addView(stickerTile(p, tileSize).apply {
+                        contentDescription = if (showGifs) "GIF" else "Sticker"
+                        loadThumb(file, tileSize, this)
                         setOnClickListener {
                             showDeleteStickerSheet(file, p) {
                                 StickerStore.delete(file)
-                                refresh()
+                                refreshStickerGrid?.invoke()
                             }
                         }
-                    }
-                    row.addView(iv)
-                    Thread {
-                        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        android.graphics.BitmapFactory.decodeFile(file.path, opts)
-                        opts.inSampleSize = maxOf(1, maxOf(opts.outWidth, opts.outHeight) / (size * 2))
-                        opts.inJustDecodeBounds = false
-                        val bmp = android.graphics.BitmapFactory.decodeFile(file.path, opts)
-                        if (bmp != null) runOnUiThread { iv.setImageBitmap(bmp) }
-                    }.start()
+                    })
                 }
-                repeat(4 - rowFiles.size) {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, size, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                repeat(columns - rowFiles.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, tileSize, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
                 }
                 grid.addView(row)
             }
         }
+        tabs.forEach { (tv, isGifs) ->
+            tv.setOnClickListener {
+                if (showGifs != isGifs) {
+                    showGifs = isGifs
+                    refresh()
+                    gridScroll.scrollTo(0, 0)
+                }
+            }
+        }
         refresh()
-        refreshStickerGrid = ::refresh
-        return card
+        refreshManageSheet = ::refresh
+
+        applyBottomSheetInsets(sheet, dp(20))
+        dialog.setOnDismissListener { refreshManageSheet = null }
+        dialog.setContentView(sheet)
+        dialog.show()
     }
 
     private fun showDeleteStickerSheet(file: java.io.File, p: AppPalette, onConfirm: () -> Unit) {

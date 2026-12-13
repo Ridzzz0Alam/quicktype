@@ -152,6 +152,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var customPrompts: List<CustomPrompt> = emptyList()
     private var snippets: Map<String, String> = emptyMap()
     private var heightPercent = 100
+    /** Key letter size in percent of normal (Keyboard Settings). */
+    private var labelScale = 1f
     private var oneHanded = OneHanded.OFF
     private lateinit var keysWrapper: LinearLayout
     private var sideColumn: LinearLayout? = null
@@ -350,8 +352,19 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private val selectionCheck = Runnable {
-        updateAutoShift()
-        checkWordSync()
+        // In the middle of a word that we're typing, caps can't turn on: skip the blocking
+        // getCursorCapsMode call. It can stall for a long time when the app is busy.
+        checkWordSync() // forgets the word if the cursor went somewhere else
+        if (!(inTrackedWord() && shift == Shift.OFF)) updateAutoShift()
+    }
+
+    /**
+     * The cursor is inside the word we're typing (the app may not have caught up with the
+     * last few letters yet), so we know what's before it without asking the app.
+     */
+    private fun inTrackedWord(): Boolean {
+        if (promptMode || currentWord.isEmpty() || selStart != selEnd || expectedCursor < 0) return false
+        return selEnd in (expectedCursor - currentWord.length)..expectedCursor
     }
 
     override fun onDestroy() {
@@ -382,6 +395,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         customPrompts = Prefs.customPrompts(this)
         snippets = Prefs.snippets(this).associate { it.key to it.text }
         heightPercent = Prefs.keyboardHeight(this)
+        labelScale = Prefs.keyLabelSize(this) / 100f
         oneHanded = Prefs.oneHanded(this)
 
         if (!::rootView.isInitialized) return
@@ -398,6 +412,11 @@ class QuickTypeKeyboardService : InputMethodService() {
         keysContainer.popupText = p.kbKeyText
         keysContainer.popupSelectedFill = p.brandStart
         keysContainer.popupSelectedText = p.onBrand
+        keysContainer.previewEnabled = Prefs.keyPreview(this)
+        keysContainer.previewTextSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, 30f * labelScale, resources.displayMetrics,
+        )
+        keysContainer.previewHost = rootView
 
         btnPromptSend.background = ThemePalette.orangeCircle(p)
         btnPromptSend.setColorFilter(p.onBrand)
@@ -667,7 +686,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             onSlide = { steps -> moveCursor(steps) },
         ) { typeSpace() }.apply {
             setTextColor(palette.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * labelScale)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         })
         row4.addView(makeTextKey(".", 1f, keyH, alternates = { PERIOD_ALTERNATES }) { commit(".") })
@@ -683,6 +702,9 @@ class QuickTypeKeyboardService : InputMethodService() {
         })
         keysContainer.addView(row4)
     }
+
+    /** Padding inside icon keys: less padding = bigger icon, following the letter size. */
+    private fun iconPad(): Int = (11f * resources.displayMetrics.density / labelScale).toInt()
 
     private fun charKey(c: Char, heightPx: Int): View {
         val accents = ACCENTS[c]
@@ -723,12 +745,13 @@ class QuickTypeKeyboardService : InputMethodService() {
         special: Boolean = false, sound: KeyKind = KeyKind.STANDARD,
         alternates: (() -> List<String>)? = null,
         onSlide: ((Int) -> Unit)? = null,
+        preview: Boolean = label.length == 1,
         onClick: () -> Unit,
     ): TextView = TextView(this).apply {
         text = label
         gravity = Gravity.CENTER
         setTextColor(palette.kbKeyText)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (label.length > 1) 14f else 20f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, (if (label.length > 1) 14f else 20f) * labelScale)
         background = ThemePalette.keyDrawable(this@QuickTypeKeyboardService, palette, keyStyle, special)
         isClickable = true
         isSoundEffectsEnabled = false
@@ -740,6 +763,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 alternates = alternates,
                 onAlternate = if (alternates != null) { alt -> typeAlternate(alt) } else null,
                 onSlide = onSlide,
+                preview = preview,
                 onCommit = onClick,
             ),
         )
@@ -758,7 +782,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         setImageResource(iconRes)
         setColorFilter(tint)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
-        val pad = dp(11)
+        val pad = iconPad()
         setPadding(pad, pad, pad, pad)
         background = ThemePalette.keyDrawable(this@QuickTypeKeyboardService, palette, keyStyle, special)
         isClickable = true
@@ -781,7 +805,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             setImageResource(iconRes)
             setColorFilter(palette.kbKeyText)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val pad = dp(11)
+            val pad = iconPad()
             setPadding(pad, pad, pad, pad)
             background = ThemePalette.keyDrawable(this@QuickTypeKeyboardService, palette, keyStyle, special = true)
             isClickable = true
@@ -1008,6 +1032,15 @@ class QuickTypeKeyboardService : InputMethodService() {
                 resetWordTracking()
                 expectedCursor = -1
                 ic.commitText("", 1)
+                return
+            }
+            // Inside the word we're typing we know the last character (a letter or digit),
+            // so no need to ask the app, which blocks while it's busy.
+            if (inTrackedWord()) {
+                ic.deleteSurroundingText(1, 0)
+                noteEdit(-1)
+                currentWord.setLength(currentWord.length - 1)
+                refreshSuggestions()
                 return
             }
             // Delete a whole character: emoji and flags are several code units long.
@@ -1271,7 +1304,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(if (primary) p.brandStart else p.kbKeyText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * labelScale.coerceAtMost(1.3f))
                 typeface = if (primary) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setPadding(dp(6), 0, dp(6), 0)
                 if (onClick != null) {
@@ -1320,7 +1353,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(p.brandStart)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f * labelScale.coerceAtMost(1.3f))
                 setPadding(dp(6), 0, dp(6), 0)
                 background = ThemePalette.selectableRounded(
                     this@QuickTypeKeyboardService, fill = p.brandSoft, pressedFill = p.kbKeyPressed, radiusDp = 10f,
