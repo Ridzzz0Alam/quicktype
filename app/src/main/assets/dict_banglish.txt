@@ -716,7 +716,7 @@ abyahato	419
 abyahoto	454
 academic	509
 academicbhabe	381
-academy	653
+academy	632
 academyr	454
 academyte	381
 acc	381
@@ -1067,7 +1067,7 @@ agat	381
 agata	444
 agato	402
 agatprapta	381
-age	760
+age	726
 agee	760
 agei	495
 agency	419
@@ -1567,7 +1567,7 @@ alhaj	402
 alhajw	402
 alhamdulillah	760
 alhaz	381
-ali	652
+ali	641
 aliapara	381
 alibardi	402
 alibordi	454
@@ -2865,7 +2865,7 @@ ashugonjo	381
 ashutosh	419
 ashwasta	381
 ashwer	419
-asia	638
+asia	602
 asian	470
 asianbhukto	381
 asiane	381
@@ -3187,7 +3187,7 @@ audition	402
 auditor	402
 auditoriume	381
 auf	381
-august	642
+august	633
 augusta	402
 auguste	513
 auguster	419
@@ -7019,7 +7019,7 @@ bowler	596
 bowlerder	483
 bowlerer	432
 bowlerra	381
-bowling	633
+bowling	606
 bowlinge	483
 bowlinger	462
 bowlingke	381
@@ -7200,7 +7200,7 @@ britha	381
 brithi	432
 briti	381
 britisder	402
-british	694
+british	681
 britishder	509
 britishra	495
 britni	381
@@ -7425,7 +7425,7 @@ buruj	432
 burundi	402
 burung	432
 burunga	381
-bus	760
+bus	704
 busan	500
 buse	402
 bush	402
@@ -8536,7 +8536,7 @@ chiloi	381
 chilona	419
 chimbuk	381
 chimti	432
-chin	632
+chin	627
 china	590
 chinabadam	381
 chinader	381
@@ -9150,7 +9150,7 @@ clarki	381
 clarkke	381
 clary	381
 claser	381
-class	760
+class	744
 classe	419
 classer	470
 classic	402
@@ -9238,7 +9238,7 @@ collapsible	381
 collar	444
 collate	381
 collector	483
-college	760
+college	711
 collegee	505
 collegegulir	381
 collegegulo	381
@@ -9553,7 +9553,7 @@ creniyal	381
 crescent	402
 criciket	381
 crickat	381
-cricket	734
+cricket	600
 cricketar	381
 cricketarder	381
 cricketarderke	381
@@ -10157,7 +10157,7 @@ decareter	381
 deccan	444
 decem	381
 decembar	419
-december	644
+december	617
 decembere	513
 decemberer	483
 decemberr	381
@@ -10183,7 +10183,7 @@ defence	477
 defender	432
 defensive	432
 deg	381
-degree	662
+degree	643
 degreer	444
 dehabosan	432
 dehabosesh	381
@@ -10288,7 +10288,7 @@ demi	381
 demo	381
 democratic	444
 demokretik	381
-den	732
+den	605
 dena	495
 dendroapis	381
 denees	381
@@ -12516,7 +12516,7 @@ epz	381
 eqa	402
 equador	381
 er	900
-era	668
+era	616
 erai	381
 erake	381
 eranor	381
@@ -12915,7 +12915,7 @@ fda	381
 fdc	432
 fear	381
 feature	477
-february	614
+february	606
 februaryr	381
 februaryte	381
 feburarite	381
@@ -15049,7 +15049,7 @@ gyato	432
 gye	381
 gymnasium	381
 gynicological	381
-ha	760
+ha	744
 haa	760
 haalnagader	381
 haar	500
@@ -17130,7 +17130,7 @@ jantrake	381
 jantrashongeeteo	381
 jantrik	500
 jantro	517
-january	652
+january	614
 januk	381
 jao	760
 jaoar	381
@@ -17151,7 +17151,7 @@ japanira	419
 japon	462
 japoner	432
 japte	381
-jar	692
+jar	603
 jara	663
 jarai	419
 jarda	419
@@ -17274,7 +17274,7 @@ jawanke	381
 jawar	543
 jaway	462
 jawor	381
-jay	760
+jay	646
 jaya	381
 jayabao	381
 jayalt	381
@@ -21570,7 +21570,7 @@ lilywhite	381
 lima	402
 liman	381
 limit	402
-limited	632
+limited	623
 limitede	381
 limiteder	381
 lina	402
@@ -21911,7 +21911,7 @@ lyaler	381
 lyanjahas	381
 lynda	402
 lytton	381
-ma	760
+ma	746
 maa	620
 maacglu	381
 maaf	760
@@ -22342,7 +22342,7 @@ malvade	381
 malyan	381
 malyasia	462
 mam	419
-mama	760
+mama	712
 mamar	381
 mamata	546
 mamba	558
@@ -24556,7 +24556,7 @@ musium	381
 muski	381
 muskil	381
 muskurane	381
-muslim	684
+muslim	607
 muslimder	543
 muslimderke	402
 muslime	381
@@ -26096,7 +26096,7 @@ nousher	381
 noushoktite	381
 nova	402
 novel	381
-november	637
+november	620
 novembere	483
 novemberer	477
 novodoy	381
@@ -26373,7 +26373,7 @@ ocheton	432
 ochirei	381
 ochol	432
 octal	381
-october	631
+october	623
 octobere	489
 octopus	381
 odaowara	381
@@ -26457,7 +26457,7 @@ off	525
 offer	381
 offic	381
 offical	381
-office	760
+office	756
 officeke	381
 officer	551
 officerder	381
@@ -27338,7 +27338,7 @@ oyestminister	381
 oymax	381
 oytijhyobahi	381
 ozma	381
-pa	667
+pa	651
 paa	454
 paach	558
 paachbar	381
@@ -27589,7 +27589,7 @@ pam	402
 pamela	483
 pamirer	381
 pamuk	381
-pan	663
+pan	627
 pana	419
 panam	381
 panama	444
@@ -29771,7 +29771,7 @@ pratyakkha	381
 pratyayito	381
 pratyek	381
 pravabsalider	381
-pray	735
+pray	682
 prayi	535
 prayoge	381
 prayogik	462
@@ -31533,7 +31533,7 @@ rally	381
 ralph	381
 ralung	462
 ralwayr	381
-ram	634
+ram	621
 rama	477
 ramabataram	381
 ramadiner	432
@@ -31753,13 +31753,13 @@ rastropoti	489
 rasul	483
 rasulpur	454
 rasulullaho	381
-rat	760
+rat	666
 rata	419
 ratan	470
 ratanay	381
 ratar	402
 ratarati	432
-rate	760
+rate	662
 ratei	500
 rater	517
 rathfarnhamer	381
@@ -32302,7 +32302,7 @@ rom	454
 roma	419
 roman	592
 romana	402
-romance	683
+romance	632
 romancee	381
 romanceer	381
 romancegulite	381
@@ -39249,7 +39249,7 @@ timur	551
 timure	381
 timurer	432
 timuri	381
-tin	692
+tin	615
 tina	402
 tinbaar	432
 tinbar	462
@@ -40380,7 +40380,7 @@ uniform	402
 uniformer	381
 uninoto	381
 unioiner	381
-union	728
+union	664
 unionbhukto	381
 unione	558
 unioner	637

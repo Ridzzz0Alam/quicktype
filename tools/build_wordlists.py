@@ -90,6 +90,12 @@ assalamualaikum bhai|walaikum salam|inshallah hobe|miss korchi|miss kori|bhaloba
 valobashi tomake|ami tomake|tomake bhalobashi|tomake valobashi|ghumao ekhon|ghumabo ekhon
 """.replace("\n", "|").split("|")
 
+# Words that are common in English too ("bus", "rate", "pray") count as English, so an English
+# sentence doesn't switch to Banglish after them. These few are Banglish first all the same.
+BANGLISH_OVER_ENGLISH = set("na ba se tara jan khan allah ki ami ar je ek".split())
+COMMON_ENGLISH = 600
+
+
 def usage_score(count):
     """Real-usage count -> dictionary score (count 10 -> 300, 1M -> 850, 30M -> ~1010)."""
     return max(300, min(990, round(300 + 110 * (math.log10(max(count, 1)) - 1))))
@@ -222,6 +228,13 @@ def banglish(data_dir):
         if n < 3:
             continue  # spelled this way only once or twice: too likely to be a typo
         entries[w] = max(300, min(900, round(300 + 170 * math.log10(n))))
+    english_scores = {}
+    for form, score in read_dict(os.path.join(ASSETS, "dict_en.txt")):
+        english_scores[form.lower()] = max(english_scores.get(form.lower(), 0), score)
+    for w, score in entries.items():
+        e = english_scores.get(w, 0)
+        if e >= COMMON_ENGLISH and w not in BANGLISH_OVER_ENGLISH:
+            entries[w] = min(score, e)  # still suggested in Banglish, but no longer "more Banglish"
     write_dict(os.path.join(ASSETS, "dict_banglish.txt"), entries.items())
     write_next(os.path.join(ASSETS, "next_banglish.txt"), pairs, set(entries), min_pair=3)
     print(f"Banglish: {len(entries)} words, {len(pairs)} words with next words")
