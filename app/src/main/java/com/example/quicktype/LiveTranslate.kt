@@ -20,9 +20,9 @@ data class LiveLanguage(val label: String, val code: String, val aiName: String)
 
 /** Target languages offered by Voice Translate. */
 val LIVE_LANGUAGES: List<LiveLanguage> = listOf(
-    LiveLanguage("English", "en", "English"),
     LiveLanguage("Bangla", "bn", "Bengali (Bangla), written in Bengali script"),
     LiveLanguage("Hungarian", "hu", "Hungarian"),
+    LiveLanguage("English", "en", "English"),
     LiveLanguage("Arabic", "ar", "Arabic (Modern Standard Arabic in Arabic script, unless the text is clearly in a dialect)"),
     LiveLanguage("German", "de", "German"),
     LiveLanguage("Spanish", "es", "Spanish"),

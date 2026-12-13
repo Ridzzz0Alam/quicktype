@@ -276,7 +276,7 @@ object Prefs {
     fun setLiveSpeakAloud(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("live_speak_aloud", on).apply()
 
     /** Live translate's target language (BCP-47 code). */
-    fun liveLanguage(ctx: Context): String = sp(ctx).getString("live_language", "en") ?: "en"
+    fun liveLanguage(ctx: Context): String = sp(ctx).getString("live_language", "bn") ?: "bn"
 
     fun setLiveLanguage(ctx: Context, code: String) = sp(ctx).edit().putString("live_language", code).apply()
 

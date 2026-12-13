@@ -60,9 +60,9 @@ enum class AppKind(val hint: String) {
 
 /** Languages offered by the Translate button: label shown on the keyboard -> name given to the AI. */
 val TRANSLATE_LANGUAGES: List<Pair<String, String>> = listOf(
+    "Bangla" to "Bengali (Bangla), written in Bengali script",
     "Hungarian" to "Hungarian",
     "Arabic" to "Arabic (Modern Standard Arabic in Arabic script, unless the text is clearly in a dialect)",
-    "Bangla" to "Bengali (Bangla), written in Bengali script",
     "German" to "German",
     "Spanish" to "Spanish",
     "Finnish" to "Finnish",
@@ -201,12 +201,22 @@ object AiClient {
     fun reply(req: Request, message: String, guide: String, draft: String): String {
         val system = "You write a reply for someone on their phone. They copied the message they are answering." +
             req.about + req.appHint +
-            " Reply in the same language as the message, sound like a real person and keep it short unless" +
-            " the message needs more. Reply with ONLY the reply text - no quotes, no preamble, no explanation."
+            " Language: if they wrote a draft or said what they want to say, write the reply in the language" +
+            " they wrote that in, and never translate their words into another language. Only when they gave" +
+            " neither, reply in the language of the message." +
+            " Sound like a real person and keep it short unless the message needs more." +
+            " Reply with ONLY the reply text - no quotes, no preamble, no explanation."
         val user = buildString {
             append("Message I received:\n").append(message)
             if (guide.isNotBlank()) append("\n\nWhat I want to say: ").append(guide)
             if (draft.isNotBlank()) append("\n\nMy draft so far (improve it into the reply):\n").append(draft)
+            // Said last, where models follow it best: the user's own language wins.
+            when {
+                draft.isNotBlank() -> append("\n\nIMPORTANT: write the reply in the same language as my draft," +
+                    " even if the message is in another language. Do not translate my draft.")
+                guide.isNotBlank() -> append("\n\nIMPORTANT: write the reply in the same language as what I" +
+                    " want to say, even if the message is in another language.")
+            }
         }
         return complete(req, system, user)
     }

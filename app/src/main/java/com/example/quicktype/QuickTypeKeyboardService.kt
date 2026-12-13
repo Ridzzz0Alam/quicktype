@@ -1828,21 +1828,31 @@ class QuickTypeKeyboardService : InputMethodService() {
         val guide = guideText ?: promptBuffer.toString().trim().takeIf { promptMode }.orEmpty()
         exitPromptMode()
         if (isPasswordField) return setStatus("AI is off in password fields")
-        val msg = (message ?: latestClipText())?.trim()
-        if (msg.isNullOrEmpty()) return setStatus("Copy the message you want to answer first")
+        val msg = (message ?: recentCopiedText())?.trim()
+        if (msg.isNullOrEmpty()) return setStatus("Copy the message you want to answer, then tap Reply")
         // The reply replaces the selection, or whatever is in the box (a draft is improved into it).
         val source = selectedSpan() ?: wholeFieldSpan() ?: return setStatus("Couldn't read this text field")
+        // Copied their own text from this box: that's not a message to answer.
+        if (source.text.isNotBlank() && msg == source.text.trim()) {
+            return setStatus("That's your own text - copy the message you're answering")
+        }
         runAi(
             working = "Writing a reply…",
             make = { out -> PendingRewrite(RewriteStyle.REPLY, guide, source, out, replyTo = msg) },
         ) { req -> AiClient.reply(req, msg, guide, source.text) }
     }
 
-    /** The newest copied text: the system clipboard (a keyboard may read it), else the saved history. */
-    private fun latestClipText(): String? {
-        val clip = runCatching { clipboard?.primaryClip }.getOrNull()
-        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-        return text?.takeIf { it.isNotBlank() } ?: Prefs.clipboardItems(this).firstOrNull()
+    /**
+     * Text copied in the last [REPLY_CLIP_MS], or null. Older copies (and the saved clipboard
+     * history) are left out: answering something copied long ago, often in another language,
+     * made Reply look like it translated the user's text.
+     */
+    private fun recentCopiedText(): String? {
+        val clip = runCatching { clipboard?.primaryClip }.getOrNull() ?: return null
+        if (clip.itemCount == 0) return null
+        val age = System.currentTimeMillis() - (clip.description?.timestamp ?: 0L)
+        if (age !in 0..REPLY_CLIP_MS) return null
+        return clip.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
     }
 
     // ---------------------------------------------------------------- emoji / clipboard / stickers
@@ -2835,6 +2845,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         const val LEARN_AFTER = 5
         private const val MAX_RECOVER_WORD = 30
         private const val RECENT_CLIP_MS = 120_000L
+        /** Reply answers only a message copied this recently (15 minutes). */
+        private const val REPLY_CLIP_MS = 15 * 60_000L
         private const val STATUS_AUTO_CLEAR_MS = 2_600L
         private const val TOOLBAR_ALWAYS_ENABLED = "always_enabled"
 
