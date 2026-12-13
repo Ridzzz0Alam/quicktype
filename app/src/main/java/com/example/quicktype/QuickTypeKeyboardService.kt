@@ -1985,6 +1985,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 val ok = runCatching {
                     ic.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
                 }.getOrDefault(false)
+                if (ok) Prefs.recordStickerUse(this, file.name)
                 setStatus(when {
                     !ok -> "Couldn't send it here"
                     flattened -> "This app only takes still images, so it was sent without the animation"

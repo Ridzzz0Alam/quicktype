@@ -38,8 +38,21 @@ object StickerStore {
     /** Newest first. [gifs] picks the GIF tab or the sticker tab. */
     fun list(ctx: Context, gifs: Boolean): List<File> =
         dir(ctx).listFiles().orEmpty()
-            .filter { it.isFile && mimeOf(it) != null && isGif(it) == gifs }
-            .sortedByDescending { it.lastModified() }
+            .filter { mimeOf(it) != null && isGif(it) == gifs && it.isFile }
+            .map { it to it.lastModified() } // read each date once: there can be thousands
+            .sortedByDescending { it.second }
+            .map { it.first }
+
+    /** The stickers (or GIFs) sent most, most first, then most recently sent. */
+    fun mostUsed(ctx: Context, gifs: Boolean, limit: Int = 60): List<File> {
+        val uses = Prefs.stickerUses(ctx)
+        if (uses.isEmpty()) return emptyList()
+        return uses.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Pair<Int, Long>>> { it.value.first }.thenByDescending { it.value.second })
+            .map { File(dir(ctx), it.key) }
+            .filter { isGif(it) == gifs && it.isFile }
+            .take(limit)
+    }
 
     fun count(ctx: Context): Int = dir(ctx).listFiles().orEmpty().count { it.isFile && mimeOf(it) != null }
 

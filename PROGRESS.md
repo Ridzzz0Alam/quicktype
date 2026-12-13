@@ -1,8 +1,7 @@
 # QuickType progress
 
-Last updated: 2026-12-13. `main` is at 46dd9e5 (new top bar), after
-5618329 ("Add Banglish words, next-word suggestions and a dictionary editor").
-The OnePlus 7 runs 46dd9e5; the Galaxy S23 Ultra runs 5618329 (install the new APK there).
+Last updated: 2026-12-13. Both phones run the latest `main` (stickers: Most used and
+moving stickers in WhatsApp; new app icon; Reply keeps your language; Bangla first in Translate).
 
 ## What the keyboard does now
 
@@ -15,6 +14,9 @@ The OnePlus 7 runs 46dd9e5; the Galaxy S23 Ultra runs 5618329 (install the new A
 
 **Typing**
 - QWERTY keyboard with a number/symbol layer, emoji panel, clipboard history, stickers and GIFs.
+- Stickers and GIFs: a "Most used | All" switch at the top; Most used lists what you send most.
+  Moving (animated WebP) stickers go to WhatsApp as real animated stickers (image/webp.wasticker).
+  The S23 has all 2,437 stickers from the OnePlus's WhatsApp sticker folder; the OnePlus has 200.
 - Key letter size setting (80–150%) and a letter pop-up bubble on key press.
 - Pressed keys change colour for at least 80 ms, so fast taps are visible.
 - Fast typing: nearest-key detection, multi-touch and rolling taps (`KeyTouchLayout.kt`).
@@ -40,6 +42,8 @@ The OnePlus 7 runs 46dd9e5; the Galaxy S23 Ultra runs 5618329 (install the new A
 - Providers: Ollama Cloud (default), Anthropic, Gemini, GPT, OpenRouter, OpenCode.
 - Replies stream into the review panel as they arrive.
 - Translate can use its own provider, model and key.
+- Reply writes in the language of your draft (never translates it) and only answers a message
+  copied in the last 15 minutes. Translate lists Bangla first, then Hungarian.
 - Voice translate (`LiveTranslate.kt`): speak, tap the orb, and the recording is translated.
   Gemini, GPT and OpenRouter get the audio directly; other providers use the phone's speech
   recognition first. Pick the language before, during or after; 🔊 reads the result aloud.
@@ -65,6 +69,10 @@ The OnePlus 7 runs 46dd9e5; the Galaxy S23 Ultra runs 5618329 (install the new A
 4. Custom toolbar buttons with the wrapped AI pills are untested.
 5. "Save to QuickType" (share an image to import it as a sticker) was never checked on a phone.
 6. Haptic feedback is switched off on the OnePlus; turn it back on in Keyboard Settings if wanted.
+7. Moving stickers in Instagram, Messenger, Telegram and Snapchat: they don't accept WhatsApp's
+   sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
+   no libraries). First log which types each app accepts (open a chat with the keyboard up).
+8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
 
 ## How to
 

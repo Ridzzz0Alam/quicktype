@@ -433,18 +433,58 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
 
     private fun stickerView(gifs: Boolean): View {
         val p = host.palette
-        val files = StickerStore.list(context, gifs)
+        val kind = if (gifs) "GIFs" else "stickers"
+        val all = StickerStore.list(context, gifs)
+        val used = if (all.isEmpty()) emptyList() else StickerStore.mostUsed(context, gifs)
+        // Until something has been sent, "Most used" would be empty: show everything instead.
+        val mostUsed = Prefs.stickersMostUsed(context) && used.isNotEmpty()
+        val files = if (mostUsed) used else all
+        val showAdd = !mostUsed
         val root = LinearLayout(context).apply { orientation = VERTICAL }
-        root.addView(TextView(context).apply {
-            text = if (files.isEmpty()) {
-                "No ${if (gifs) "GIFs" else "stickers"} yet. Tap + to add from your phone, or share one to QuickType from any app."
-            } else {
-                "Tap to send · works in apps that accept ${if (gifs) "GIFs" else "images"}"
+
+        // "Most used | All" switch, so favourites are one tap away even with thousands saved.
+        val header = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(2))
+        }
+        if (all.isNotEmpty()) {
+            fun pill(label: String, selected: Boolean, onTap: () -> Unit) = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(if (selected) p.onBrand else p.kbKeyText)
+                background = if (selected) {
+                    ThemePalette.selectableRounded(context, fill = p.brandStart, pressedFill = p.brandDark, radiusDp = 14f)
+                } else {
+                    ThemePalette.selectableRounded(context, fill = p.kbKey, pressedFill = p.kbKeyPressed, radiusDp = 14f)
+                }
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    host.tapFeedback(it)
+                    onTap()
+                }
+            }
+            if (used.isNotEmpty()) header.addView(pill("Most used", mostUsed) {
+                if (!mostUsed) { Prefs.setStickersMostUsed(context, true); buildContent() }
+            })
+            header.addView(pill("All ${all.size}", !mostUsed) {
+                if (mostUsed) { Prefs.setStickersMostUsed(context, false); buildContent() }
+            })
+        }
+        header.addView(TextView(context).apply {
+            text = when {
+                all.isEmpty() -> "No $kind yet. Tap + to add from your phone, or share one to QuickType from any app."
+                used.isEmpty() -> "Most used fills in as you send $kind"
+                else -> "Tap to send"
             }
             setTextColor(p.kbMutedText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-        })
+            setPadding(dp(4), 0, dp(4), 0)
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
         val cell = dp(72)
         val grid = GridView(context).apply {
             numColumns = 4
@@ -456,11 +496,12 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
             isVerticalScrollBarEnabled = false
             selector = ColorDrawable(Color.TRANSPARENT)
             adapter = object : BaseAdapter() {
-                override fun getCount() = files.size + 1 // first cell: "+"
-                override fun getItem(position: Int): Any? = if (position == 0) null else files[position - 1]
+                val off = if (showAdd) 1 else 0 // first cell in "All": "+"
+                override fun getCount() = files.size + off
+                override fun getItem(position: Int): Any? = files.getOrNull(position - off)
                 override fun getItemId(position: Int) = position.toLong()
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                    if (position == 0) {
+                    if (showAdd && position == 0) {
                         return (convertView as? TextView) ?: TextView(context).apply {
                             text = "+"
                             gravity = Gravity.CENTER
@@ -481,15 +522,16 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
                         clipToOutline = true
                         layoutParams = AbsListView.LayoutParams(AbsListView.LayoutParams.MATCH_PARENT, cell)
                     }
-                    bindThumb(iv, files[position - 1], cell)
+                    bindThumb(iv, files[position - off], cell)
                     return iv
                 }
                 override fun getViewTypeCount() = 2
-                override fun getItemViewType(position: Int) = if (position == 0) 0 else 1
+                override fun getItemViewType(position: Int) = if (showAdd && position == 0) 0 else 1
             }
             setOnItemClickListener { _, view, position, _ ->
                 host.tapFeedback(view)
-                if (position == 0) host.addStickers() else host.sendSticker(files[position - 1])
+                val off = if (showAdd) 1 else 0
+                if (showAdd && position == 0) host.addStickers() else files.getOrNull(position - off)?.let(host::sendSticker)
             }
         }
         root.addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))

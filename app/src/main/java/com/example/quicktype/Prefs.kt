@@ -59,6 +59,7 @@ object Prefs {
     private const val MAX_CLIPS = 25
     private const val MAX_CLIP_CHARS = 4000
     private const val MAX_RECENT_EMOJI = 32
+    private const val MAX_STICKER_USES = 300
     private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_APP_AWARE = "app_aware_tone"
@@ -335,6 +336,31 @@ object Prefs {
     // ---- recently used emoji
 
     fun recentEmoji(ctx: Context): List<String> = readList(ctx, KEY_RECENT_EMOJI)
+
+    /** How often each sticker/GIF (by file name) was sent: name to (count, last sent ms). */
+    fun stickerUses(ctx: Context): Map<String, Pair<Int, Long>> = runCatching {
+        val o = JSONObject(sp(ctx).getString("sticker_uses", null) ?: return emptyMap())
+        o.keys().asSequence().associateWith { k ->
+            val a = o.getJSONArray(k)
+            a.getInt(0) to a.getLong(1)
+        }
+    }.getOrDefault(emptyMap())
+
+    fun recordStickerUse(ctx: Context, name: String) {
+        val uses = stickerUses(ctx).toMutableMap()
+        val (count, _) = uses[name] ?: (0 to 0L)
+        uses[name] = (count + 1) to System.currentTimeMillis()
+        // Keep the list small: drop the least used once it grows past the cap.
+        val kept = uses.entries.sortedWith(compareByDescending<Map.Entry<String, Pair<Int, Long>>> { it.value.first }
+            .thenByDescending { it.value.second }).take(MAX_STICKER_USES)
+        val o = JSONObject()
+        kept.forEach { (k, v) -> o.put(k, JSONArray().put(v.first).put(v.second)) }
+        sp(ctx).edit().putString("sticker_uses", o.toString()).apply()
+    }
+
+    /** Sticker/GIF tab view: true = "Most used", false = all, newest first. */
+    fun stickersMostUsed(ctx: Context): Boolean = sp(ctx).getBoolean("stickers_most_used", true)
+    fun setStickersMostUsed(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("stickers_most_used", on).apply()
 
     fun addRecentEmoji(ctx: Context, emoji: String) {
         val list = recentEmoji(ctx).filter { it != emoji }.toMutableList()
