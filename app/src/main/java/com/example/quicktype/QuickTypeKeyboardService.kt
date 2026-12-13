@@ -54,24 +54,32 @@ class QuickTypeKeyboardService : InputMethodService() {
         val end get() = start + text.length
     }
 
-    /** Pending rewrite shown in the inline AI Response card before the user taps Insert. */
-    /** An AI result waiting in the review panel: from a toolbar style, or from a typed prompt. */
-    private data class PendingRewrite(
+    /** An AI result waiting in the review panel: from a toolbar style, voice translate, or a typed prompt. */
+    private class PendingRewrite(
         val style: RewriteStyle?,
         val prompt: String?,
         val source: Span,
         val rewritten: String,
         /** Text typed in the "Type here…" bar that was rewritten; the result is inserted at the cursor. */
         val barText: String? = null,
-        /** Translate only: the language label picked on the keyboard. */
+        /** Translate / Voice Translate: the language label picked on the keyboard. */
         val language: String? = null,
+        /** Translate / Voice Translate: BCP-47 code for TTS and chip highlight. */
+        val languageCode: String? = null,
         /** One of the user's own toolbar buttons. */
         val custom: CustomPrompt? = null,
         /** Reply only: the copied message being answered. */
         val replyTo: String? = null,
+        /** In-memory WAV clip from Voice Translate (cleared on insert/close; lets user switch language or Retry). */
+        val voiceWav: ByteArray? = null,
+        /** Captured speech transcript when Voice Translate runs on a text-only LLM provider. */
+        val voiceTranscript: String? = null,
     ) {
+        val isVoiceTranslate get() = voiceWav != null || voiceTranscript != null
+        val isTranslatable get() = style == RewriteStyle.TRANSLATE || isVoiceTranslate
         val label get() = when {
             custom != null -> custom.label
+            isVoiceTranslate && language != null -> "Voice to $language"
             style == RewriteStyle.TRANSLATE && language != null -> "Translate to $language"
             else -> style?.label?.replace("✨ ", "")?.replace("🌐 ", "")?.replace("💬 ", "") ?: "Prompt"
         }
@@ -93,8 +101,11 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var aiPanel: View
     private lateinit var aiHeader: TextView
     private lateinit var aiClose: ImageView
+    private lateinit var aiLangScroll: View
+    private lateinit var aiLangChips: LinearLayout
     private lateinit var aiBox: View
     private lateinit var aiText: TextView
+    private lateinit var aiSpeakBtn: TextView
     private lateinit var aiRetryBtn: View
     private lateinit var aiRetryIcon: ImageView
     private lateinit var aiRetryText: TextView
@@ -150,6 +161,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var voiceOrb: VoiceOrbView
     private lateinit var voiceStatus: TextView
     private lateinit var voicePartial: TextView
+    private lateinit var voiceLangScroll: View
+    private lateinit var voiceLangChips: LinearLayout
 
     // Settings read when the keyboard opens (never per keystroke)
     private var customPrompts: List<CustomPrompt> = emptyList()
@@ -188,19 +201,15 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
 
-    // Live translate (Gemini Live API, see LiveTranslator)
-    private var live: LiveTranslator? = null
+    // Voice Translate (record raw WAV for audio-capable LLMs, or dictate + translate on text-only LLMs)
+    private var voiceRecorder: VoiceAudioRecorder? = null
+    private var liveDictating = false
+    private var livePendingLang: LiveLanguage? = null
     private lateinit var liveAloudBtn: TextView
-    private lateinit var liveLangBtn: TextView
-    /** The translation of the sentence being spoken, shown as composing text until it's done. */
-    private val liveTurn = StringBuilder()
-    private var liveGap = ""
-    private val liveHeard = StringBuilder()
-    private val liveTranslated = StringBuilder()
-    private var liveFailed = false
-    /** Bumped for each session, so callbacks from an old one are ignored. */
+    private var speechAloud: SpeechAloud? = null
+    /** Bumped for each voice-translate session, so callbacks from an old one are ignored. */
     private var liveGen = 0
-    private val hideVoiceLater = Runnable { if (!listening && live == null) hideVoicePanel() }
+    private val hideVoiceLater = Runnable { if (!listening && voiceRecorder == null && !liveDictating) hideVoicePanel() }
 
     private lateinit var sounds: KeySounds
     private var soundStyle = KeySound.CLASSIC
@@ -214,6 +223,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         super.onCreate()
         sounds = KeySounds(this)
         words = WordEngine(this)
+        speechAloud = SpeechAloud(this)
         clipboard?.addPrimaryClipChangedListener(clipListener)
     }
 
@@ -245,8 +255,11 @@ class QuickTypeKeyboardService : InputMethodService() {
         aiPanel = root.findViewById(R.id.ai_response_panel)
         aiHeader = root.findViewById(R.id.ai_response_header)
         aiClose = root.findViewById(R.id.btn_ai_close)
+        aiLangScroll = root.findViewById(R.id.ai_lang_scroll)
+        aiLangChips = root.findViewById(R.id.ai_lang_chips)
         aiBox = root.findViewById(R.id.ai_response_box)
         aiText = root.findViewById(R.id.ai_response_text)
+        aiSpeakBtn = root.findViewById(R.id.btn_ai_speak)
         aiRetryBtn = root.findViewById(R.id.btn_ai_retry)
         aiRetryIcon = root.findViewById(R.id.ic_ai_retry)
         aiRetryText = root.findViewById(R.id.tv_ai_retry)
@@ -258,6 +271,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         voiceOrb = root.findViewById(R.id.voice_orb)
         voiceStatus = root.findViewById(R.id.voice_status)
         voicePartial = root.findViewById(R.id.voice_partial)
+        voiceLangScroll = root.findViewById(R.id.voice_lang_scroll)
+        voiceLangChips = root.findViewById(R.id.voice_lang_chips)
 
         headerBar = root.findViewById(R.id.header_bar)
         btnPromptClose = root.findViewById(R.id.btn_prompt_close)
@@ -273,11 +288,14 @@ class QuickTypeKeyboardService : InputMethodService() {
             dismissAiPanel()
             setStatus("")
         }
+        aiSpeakBtn.setOnClickListener { speakPendingRewrite() }
         aiRetryBtn.setOnClickListener { retryPendingRewrite() }
         aiInsertBtn.setOnClickListener { insertPendingRewrite() }
 
         voiceCancel.setOnClickListener { cancelVoice() }
-        voiceOrb.setOnClickListener { if (live != null) stopLive() else finishVoice() }
+        voiceOrb.setOnClickListener {
+            if (voiceRecorder != null || liveDictating) stopLive() else finishVoice()
+        }
         liveAloudBtn = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -285,17 +303,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             visibility = View.GONE
             setOnClickListener { toggleLiveAloud() }
         }
-        liveLangBtn = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            visibility = View.GONE
-            setOnClickListener { nextLiveLanguage() }
-        }
         (voiceCancel.parent as android.view.ViewGroup).let { row ->
-            row.addView(liveLangBtn, row.indexOfChild(voiceCancel))
             row.addView(liveAloudBtn, row.indexOfChild(voiceCancel))
-            (liveAloudBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
             (voiceCancel.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
         }
 
@@ -381,8 +390,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         suggestExecutor.shutdownNow()
         mediaPanel?.release()
         stopRepeat()
+        voiceRecorder?.cancel()
+        voiceRecorder = null
         recognizer?.destroy()
         recognizer = null
+        speechAloud?.release()
+        speechAloud = null
         sounds.release()
         super.onDestroy()
     }
@@ -452,7 +465,9 @@ class QuickTypeKeyboardService : InputMethodService() {
             strokeDp = 1.4f,
         )
         aiText.setTextColor(p.textPrimary)
-        aiRetryBtn.background = ThemePalette.roundedCard(this, fill = p.pillBg, radiusDp = 20f)
+        aiSpeakBtn.background = ThemePalette.selectableRounded(this, fill = p.pillBg, pressedFill = p.kbKeyPressed, radiusDp = 20f)
+        aiSpeakBtn.setTextColor(p.textPrimary)
+        aiRetryBtn.background = ThemePalette.selectableRounded(this, fill = p.pillBg, pressedFill = p.kbKeyPressed, radiusDp = 20f)
         aiRetryIcon.setColorFilter(p.textMuted)
         aiRetryText.setTextColor(p.textMuted)
         aiInsertBtn.background = ThemePalette.orangeGradient(this, p, radiusDp = 20f)
@@ -516,7 +531,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 else -> { { rewrite(style) } }
             }
             // The user's buttons go right after the most used ones, where they are easy to reach.
-            if (style == RewriteStyle.TRANSLATE) items += "🎙 Live" to { startLive() }
+            if (style == RewriteStyle.TRANSLATE) items += "🎙 Voice translate" to { startLive() }
             if (style == RewriteStyle.REPLY) customPrompts.forEach { c -> items += c.label to { rewrite(null, custom = c) } }
         }
         items += "Undo" to { undo() }
@@ -1557,9 +1572,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
         val input = barText ?: source.text
         val target = language?.second ?: "English"
+        val langCode = language?.first?.let { lbl -> LIVE_LANGUAGES.firstOrNull { it.label == lbl }?.code }
         runAi(
             working = if (style == RewriteStyle.TONE) "Checking the tone…" else "Rewriting…",
-            make = { out -> PendingRewrite(style, null, source, out, barText, language?.first, custom) },
+            make = { out -> PendingRewrite(style, null, source, out, barText, language?.first, langCode, custom) },
         ) { req ->
             if (style == RewriteStyle.TONE) AiClient.toneCheck(req, input)
             else AiClient.rewrite(req, style, input, target, custom?.instruction)
@@ -1569,20 +1585,25 @@ class QuickTypeKeyboardService : InputMethodService() {
     /** Bumped to cancel the AI call in flight (panel closed, field left, a new call started). */
     private var aiGen = 0
 
-    /** What the AI should know about where the text goes, built fresh for every call. */
-    private fun aiRequest(onPartial: ((String) -> Unit)? = null): AiClient.Request? {
+    /**
+     * What the AI should know about where the text goes, built fresh for every call.
+     * When [forTranslation] is true, succeeds as long as the effective translation provider has a key.
+     */
+    private fun aiRequest(onPartial: ((String) -> Unit)? = null, forTranslation: Boolean = false): AiClient.Request? {
         val provider = Prefs.provider(this)
-        val apiKey = Prefs.apiKey(this, provider)
-        if (apiKey.isBlank()) return null
+        val translateProv = Prefs.translateProvider(this)
+        val effectiveProv = if (forTranslation && translateProv != null) translateProv else provider
+        val effectiveKey = Prefs.apiKey(this, effectiveProv)
+        if (effectiveKey.isBlank()) return null
         val app = if (Prefs.appAwareTone(this)) AppKind.of(currentInputEditorInfo?.packageName) else null
+        val tp = translateProv ?: provider
+        // Each provider only ever gets its own key (blank if unset: then only translation works).
+        val mainKey = Prefs.apiKey(this, provider)
         return AiClient.Request(
-            provider, apiKey, Prefs.model(this, provider), Prefs.role(this), app, onPartial,
-            translation = Prefs.translateProvider(this).let { chosen ->
-                val tp = chosen ?: provider
-                AiClient.Target(
-                    tp, Prefs.apiKey(this, tp), Prefs.translateModel(this, tp).ifBlank { Prefs.model(this, tp) },
-                )
-            },
+            provider, mainKey, Prefs.model(this, provider), Prefs.role(this), app, onPartial,
+            translation = AiClient.Target(
+                tp, Prefs.apiKey(this, tp), Prefs.translateModel(this, tp).ifBlank { Prefs.model(this, tp) },
+            ),
         )
     }
 
@@ -1590,12 +1611,18 @@ class QuickTypeKeyboardService : InputMethodService() {
      * Runs [call] in the background. The answer streams into the review panel as it arrives
      * and is shown, ready to insert, when it is complete.
      */
-    private fun runAi(working: String, make: (String) -> PendingRewrite, call: (AiClient.Request) -> String) {
+    private fun runAi(
+        working: String,
+        make: (String) -> PendingRewrite,
+        forTranslation: Boolean = false,
+        call: (AiClient.Request) -> String,
+    ) {
         val gen = ++aiGen
         val field = fieldKey()
-        val req = aiRequest { partial ->
-            main.post { if (gen == aiGen && busy) showStreaming(make(partial)) }
-        } ?: return setStatus("Add your API key in the QuickType app first")
+        val req = aiRequest(
+            onPartial = { partial -> main.post { if (gen == aiGen && busy) showStreaming(make(partial)) } },
+            forTranslation = forTranslation,
+        ) ?: return setStatus("Add your API key in the QuickType app first")
         setBusy(true)
         setStatus(working)
         Thread {
@@ -1848,10 +1875,14 @@ class QuickTypeKeyboardService : InputMethodService() {
         aiHeader.text = if (pending.insertable) "AI RESPONSE · ${pending.label.uppercase()}" else "TONE CHECK"
         aiText.text = pending.rewritten
         aiInsertBtn.visibility = if (pending.insertable) View.VISIBLE else View.GONE
+        updateAiTranslationControls(pending, streaming = false)
         setPanelButtonsEnabled(true)
         hideMediaPanel()
         aiPanel.visibility = View.VISIBLE
         setStatus(if (pending.insertable) "Review & tap Insert" else "How your message comes across")
+        if (pending.isVoiceTranslate && Prefs.liveSpeakAloud(this)) {
+            speechAloud?.speak(pending.rewritten, pending.languageCode ?: Prefs.liveLanguage(this))
+        }
     }
 
     /** The answer so far, while it streams in: shown, but not insertable yet. */
@@ -1860,10 +1891,59 @@ class QuickTypeKeyboardService : InputMethodService() {
         aiHeader.text = if (partial.insertable) "AI RESPONSE · ${partial.label.uppercase()} · WRITING…" else "TONE CHECK…"
         aiText.text = partial.rewritten
         aiInsertBtn.visibility = if (partial.insertable) View.VISIBLE else View.GONE
+        updateAiTranslationControls(partial, streaming = true)
         setPanelButtonsEnabled(false)
         if (aiPanel.visibility != View.VISIBLE) {
             hideMediaPanel()
             aiPanel.visibility = View.VISIBLE
+        }
+    }
+
+    private fun updateAiTranslationControls(pending: PendingRewrite, streaming: Boolean) {
+        if (pending.isTranslatable) {
+            val activeCode = pending.languageCode ?: Prefs.liveLanguage(this)
+            populateLanguageChips(aiLangChips, activeCode, enabled = !streaming) { picked ->
+                switchPendingLanguage(picked)
+            }
+            aiLangScroll.visibility = View.VISIBLE
+            aiSpeakBtn.visibility = View.VISIBLE
+            aiSpeakBtn.isEnabled = !streaming
+            aiSpeakBtn.alpha = if (streaming) 0.4f else 1f
+        } else {
+            aiLangScroll.visibility = View.GONE
+            aiSpeakBtn.visibility = View.GONE
+        }
+    }
+
+    private fun speakPendingRewrite() {
+        val pending = pendingRewrite ?: return
+        val code = pending.languageCode ?: Prefs.liveLanguage(this)
+        speechAloud?.speak(pending.rewritten, code)
+    }
+
+    /** Switches the target language right on the Review Card and re-translates the same clip/text. */
+    private fun switchPendingLanguage(lang: LiveLanguage) {
+        val pending = pendingRewrite ?: return
+        Prefs.setLiveLanguage(this, lang.code)
+        if (pending.languageCode == lang.code) return
+        speechAloud?.stop()
+        when {
+            pending.voiceWav != null -> {
+                val wav = pending.voiceWav
+                val src = pending.source
+                dismissAiPanel()
+                translateVoiceWav(wav, lang, src)
+            }
+            pending.voiceTranscript != null -> {
+                val spoken = pending.voiceTranscript
+                val src = pending.source
+                dismissAiPanel()
+                translateVoiceText(spoken, lang, src)
+            }
+            pending.style == RewriteStyle.TRANSLATE -> {
+                dismissAiPanel()
+                rewrite(RewriteStyle.TRANSLATE, pending.barText, lang.label to lang.aiName)
+            }
         }
     }
 
@@ -1876,6 +1956,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     /** Closes the review panel and cancels the AI call behind it, if it is still running. */
     private fun dismissAiPanel() {
+        speechAloud?.stop()
         pendingRewrite = null
         if (busy) {
             aiGen++
@@ -1886,12 +1967,16 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun retryPendingRewrite() {
         val pending = pendingRewrite ?: return
+        val lang = liveLanguageByCode(pending.languageCode ?: Prefs.liveLanguage(this))
         dismissAiPanel()
         when {
+            pending.voiceWav != null -> translateVoiceWav(pending.voiceWav, lang, pending.source)
+            pending.voiceTranscript != null -> translateVoiceText(pending.voiceTranscript, lang, pending.source)
             pending.style == RewriteStyle.REPLY -> replyToClipboard(pending.replyTo, pending.prompt.orEmpty())
             pending.style != null || pending.custom != null -> rewrite(
                 pending.style, pending.barText,
-                TRANSLATE_LANGUAGES.firstOrNull { it.first == pending.language },
+                TRANSLATE_LANGUAGES.firstOrNull { it.first == pending.language }
+                    ?: pending.language?.let { l -> LIVE_LANGUAGES.firstOrNull { it.label == l }?.let { it.label to it.aiName } },
                 pending.custom,
             )
             pending.prompt != null -> runPrompt(pending.prompt)
@@ -1905,6 +1990,30 @@ class QuickTypeKeyboardService : InputMethodService() {
             dismissAiPanel()
             return setStatus("You left the text field - rewrite discarded")
         }
+        if (pending.isVoiceTranslate && pending.source.text.isEmpty()) {
+            val before = currentInputConnection?.getTextBeforeCursor(1, 0)
+            val gap = if (!before.isNullOrEmpty() && !before[0].isWhitespace()) " " else ""
+            val inserted = "$gap${pending.rewritten} "
+            refreshSelection()
+            val at = if (selStart >= 0) minOf(selStart, selEnd) else -1
+            if (at >= 0) {
+                replaceRange(at, maxOf(selStart, selEnd), inserted)
+                lastOriginal = ""
+                lastResult = Span(pending.source.field, at, inserted)
+            } else {
+                commit(inserted)
+                lastOriginal = null
+                lastResult = null
+            }
+            Prefs.recordMicSession(
+                this,
+                pending.voiceTranscript ?: "Voice to ${pending.language ?: "Translate"}",
+                pending.rewritten,
+            )
+            dismissAiPanel()
+            setStatus("Inserted - tap Undo to restore")
+            return
+        }
         val at = locate(pending.source)
         if (at == null) {
             dismissAiPanel()
@@ -1913,7 +2022,15 @@ class QuickTypeKeyboardService : InputMethodService() {
         replaceRange(at, at + pending.source.text.length, pending.rewritten)
         lastOriginal = pending.source.text
         lastResult = Span(pending.source.field, at, pending.rewritten)
-        Prefs.recordRewrite(this, pending.label, pending.barText ?: pending.source.text, pending.rewritten)
+        if (pending.isVoiceTranslate) {
+            Prefs.recordMicSession(
+                this,
+                pending.voiceTranscript ?: "Voice to ${pending.language ?: "Translate"}",
+                pending.rewritten,
+            )
+        } else {
+            Prefs.recordRewrite(this, pending.label, pending.barText ?: pending.source.text, pending.rewritten)
+        }
         if (pending.barText != null || pending.style == RewriteStyle.REPLY || pending.prompt != null) {
             promptBuffer.setLength(0) // used; the bar starts empty next time
         }
@@ -2011,7 +2128,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     // ---------------------------------------------------------------- voice
 
     private fun startVoice() {
-        if (live != null) return stopLive()
+        if (voiceRecorder != null || liveDictating) return stopLive()
         if (listening) return finishVoice()
         dismissAiPanel()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -2104,27 +2221,39 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun cancelVoice() {
-        if (live != null) {
-            // Keep what was already translated, and don't let a late callback type anywhere else.
-            currentInputConnection?.finishComposingText()
-            liveTurn.setLength(0)
-            liveGen++
-            live?.cancel()
-            live = null
-            hideVoicePanel()
+        liveGen++
+        livePendingLang = null
+        voiceRecorder?.let {
+            voiceRecorder = null
+            it.cancel()
+        }
+        if (liveDictating) {
+            liveDictating = false
+            recognizer?.cancel()
         }
         if (listening) recognizer?.cancel()
         hideVoicePanel()
     }
 
+    private fun setVoiceOrbSize(dpSize: Int) {
+        val px = dp(dpSize)
+        val lp = voiceOrb.layoutParams
+        if (lp.width != px || lp.height != px) {
+            lp.width = px
+            lp.height = px
+            voiceOrb.layoutParams = lp
+        }
+    }
+
     private fun showVoicePanel() {
         listening = true
         main.removeCallbacks(hideVoiceLater)
+        setVoiceOrbSize(132)
         voiceStatus.text = "Listening…"
         voicePartial.text = "Tap to stop recording"
         voiceHeader.text = "VOICE INPUT"
         liveAloudBtn.visibility = View.GONE
-        liveLangBtn.visibility = View.GONE
+        voiceLangScroll.visibility = View.GONE
         hideMediaPanel()
         voicePanel.visibility = View.VISIBLE
         voiceOrb.start()
@@ -2138,9 +2267,11 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun hideVoicePanel() {
         listening = false
+        liveDictating = false
         if (!::voicePanel.isInitialized) return
         voiceOrb.stop()
         voicePanel.visibility = View.GONE
+        voiceLangScroll.visibility = View.GONE
         setStatus(if (isPasswordField) "AI is off in password fields" else "Type here…")
     }
 
@@ -2152,167 +2283,270 @@ class QuickTypeKeyboardService : InputMethodService() {
         else -> "Voice typing failed (code $code)"
     }
 
-    // ---------------------------------------------------------------- live translate
+    // ---------------------------------------------------------------- voice translate
 
     /**
-     * Starts Live translate: the microphone opens right away, the user speaks any language,
-     * and the translation (into the language on the panel's chip) is typed live.
+     * Starts Voice Translate using the user's current LLM (or separate Translate provider):
+     * - Gemini, OpenAI (GPT), and OpenRouter: records raw 16 kHz mono WAV in memory and sends
+     *   the audio directly to the LLM to transcribe & translate (any spoken language / Banglish).
+     * - Ollama Cloud, Anthropic, OpenCode: captures speech via Android SpeechRecognizer and
+     *   translates with the user's active LLM key.
+     * Results stream into the Review Card where the user can Insert, Retry, Speak aloud, or
+     * tap another language chip to re-translate the exact same recording.
      */
     private fun startLive() {
-        if (live != null) return stopLive()
-        if (listening) return
-        val code = Prefs.liveLanguage(this)
-        val label = LIVE_LANGUAGES.firstOrNull { it.second == code }?.first ?: "English"
-        android.util.Log.i(LIVE_TAG, "start -> $code")
+        if (voiceRecorder != null || liveDictating) return stopLive()
+        if (listening || busy) return
         if (isPasswordField) return setStatus("AI is off in password fields")
-        if (promptMode) return setStatus("Live translate types into the text field - close the prompt bar first")
+        if (promptMode) return setStatus("Voice translate types into the text field - close the prompt bar first")
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return setStatus("Allow the microphone in the QuickType app first")
         }
-        val key = Prefs.apiKey(this, Provider.GEMINI)
-        if (key.isBlank()) return setStatus("Live translate needs a Gemini key - add one in the QuickType app")
+        val effectiveProv = Prefs.translateProvider(this) ?: Prefs.provider(this)
+        if (Prefs.apiKey(this, effectiveProv).isBlank()) {
+            return setStatus("Add your ${effectiveProv.label} API key in the QuickType app first")
+        }
+        val lang = liveLanguageByCode(Prefs.liveLanguage(this))
         dismissAiPanel()
-        resetWordTracking()
-        expectedCursor = -1
-        liveTurn.setLength(0)
-        liveHeard.setLength(0)
-        liveTranslated.setLength(0)
-        liveFailed = false
-        main.removeCallbacks(hideVoiceLater)
         hideMediaPanel()
-        voiceHeader.text = "LIVE TRANSLATE"
-        voiceStatus.text = "Connecting…"
-        voicePartial.text = "Speak in any language"
+        main.removeCallbacks(hideVoiceLater)
+        livePendingLang = null
+        setVoiceOrbSize(108)
+        voiceHeader.text = "VOICE TRANSLATE"
         liveAloudBtn.visibility = View.VISIBLE
-        liveLangBtn.visibility = View.VISIBLE
         refreshLiveAloudBtn()
+        // Picking a language only changes where the recording goes; keep talking, tap the orb when done.
+        fun showVoiceChips(code: String) {
+            populateLanguageChips(voiceLangChips, code, enabled = true) { picked ->
+                Prefs.setLiveLanguage(this, picked.code)
+                livePendingLang = picked
+                showVoiceChips(picked.code)
+                setStatus("Voice translate to ${picked.label}")
+            }
+        }
+        showVoiceChips(lang.code)
+        voiceLangScroll.visibility = View.VISIBLE
         voicePanel.visibility = View.VISIBLE
         voiceOrb.start()
-        voiceOrb.processing = true
-        setStatus("Live translate to $label - speak now")
+
+        if (effectiveProv.supportsAudioInput) {
+            startRawAudioTranslate(lang)
+        } else {
+            startDictatedTranslate(lang)
+        }
+    }
+
+    /** Records raw 16 kHz mono WAV in memory and sends it straight to the LLM when stopped. */
+    private fun startRawAudioTranslate(initialLang: LiveLanguage) {
         val gen = ++liveGen
-        val session = LiveTranslator(key, code, Prefs.liveSpeakAloud(this), object : LiveTranslator.Listener {
+        voiceOrb.processing = true
+        voiceStatus.text = "Opening mic…"
+        voicePartial.text = "Speak any language · tap the orb when done"
+        setStatus("Recording voice, translating to ${initialLang.label}")
+        val rec = VoiceAudioRecorder(object : VoiceAudioRecorder.Listener {
             override fun onReady() {
                 if (gen != liveGen) return
-                android.util.Log.i(LIVE_TAG, "ready: microphone open")
                 voiceOrb.processing = false
-                voiceStatus.text = "Listening…"
-                voicePartial.text = "Speak in any language · tap to stop"
+                voiceStatus.text = "Recording · 0:00"
+                voicePartial.text = "Speak any language · tap the orb when done"
             }
-            override fun onHeard(text: String) {
+            override fun onLevel(rmsDb: Float) {
+                if (gen == liveGen) voiceOrb.setRms(rmsDb)
+            }
+            override fun onElapsed(seconds: Int) {
+                if (gen != liveGen || voiceRecorder == null) return
+                voiceStatus.text = "Recording · ${seconds / 60}:${"%02d".format(seconds % 60)}"
+            }
+            override fun onRecorded(wav: ByteArray) {
                 if (gen != liveGen) return
-                liveHeard.append(text)
-                voicePartial.text = liveHeard.toString().trim().takeLast(140)
+                voiceRecorder = null
+                val target = livePendingLang ?: liveLanguageByCode(Prefs.liveLanguage(this@QuickTypeKeyboardService))
+                livePendingLang = null
+                hideVoicePanel()
+                translateVoiceWav(wav, target)
             }
-            override fun onTranslated(text: String) { if (gen == liveGen) typeLive(text) }
-            override fun onTurnComplete() {
-                if (gen != liveGen) return
-                finishLiveTurn()
-                // One thing said, one translation: close the microphone once it's typed.
-                closeLiveAfterTurn()
-            }
-            override fun onLevel(rmsDb: Float) { if (gen == liveGen) voiceOrb.setRms(rmsDb) }
             override fun onError(message: String) {
                 if (gen != liveGen) return
-                android.util.Log.w(LIVE_TAG, "error: $message")
-                liveFailed = true
-                finishLiveTurn()
+                voiceRecorder = null
+                livePendingLang = null
                 voiceOrb.processing = true
-                voiceStatus.text = "Live translate stopped"
+                voiceStatus.text = "Recording stopped"
                 voicePartial.text = message
-            }
-            override fun onClosed() {
-                if (gen != liveGen) return
-                android.util.Log.i(LIVE_TAG, "closed")
-                finishLiveTurn()
-                live = null
-                if (liveHeard.isNotBlank()) {
-                    Prefs.recordMicSession(this@QuickTypeKeyboardService, liveHeard.toString().trim(), liveTranslated.toString().trim())
-                }
-                if (liveFailed) main.postDelayed(hideVoiceLater, 3500) else hideVoicePanel()
+                main.postDelayed(hideVoiceLater, 2200)
             }
         })
-        live = session
-        session.start()
+        voiceRecorder = rec
+        rec.start()
     }
 
-    /** More of the translation arrived: show it in the field as composing text. */
-    private fun typeLive(text: String) {
-        val ic = currentInputConnection ?: return
-        if (liveTurn.isEmpty()) {
-            val before = ic.getTextBeforeCursor(1, 0)
-            liveGap = if (!before.isNullOrEmpty() && !before[0].isWhitespace()) " " else ""
+    /** Fallback for text-only providers (Ollama, Anthropic, OpenCode): dictate then translate with LLM. */
+    private fun startDictatedTranslate(initialLang: LiveLanguage) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            hideVoicePanel()
+            return setStatus("No speech recognition on this phone")
         }
-        liveTurn.append(text)
-        liveTranslated.append(text)
-        voiceStatus.text = "Translating…"
-        ic.setComposingText(liveGap + liveTurn.toString().trimStart(), 1)
-    }
-
-    /** The sentence is translated: keep it, with a space after for the next one. */
-    private fun finishLiveTurn() {
-        if (liveTurn.isBlank()) return liveTurn.setLength(0)
-        val ic = currentInputConnection
-        if (ic != null) {
-            ic.setComposingText(liveGap + liveTurn.toString().trim() + " ", 1)
-            ic.finishComposingText()
+        val gen = ++liveGen
+        liveDictating = true
+        voiceOrb.processing = false
+        voiceStatus.text = "Listening…"
+        voicePartial.text = "Speak now · tap the orb when done"
+        setStatus("Voice translate to ${initialLang.label}")
+        val sr = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it }
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (gen != liveGen) return
+                voiceStatus.text = "Listening…"
+            }
+            override fun onBeginningOfSpeech() {
+                if (gen == liveGen) voiceStatus.text = "Listening…"
+            }
+            override fun onRmsChanged(rmsdB: Float) {
+                if (gen == liveGen) voiceOrb.setRms(rmsdB)
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (gen != liveGen) return
+                val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!heard.isNullOrBlank()) voicePartial.text = heard
+            }
+            override fun onEndOfSpeech() {
+                if (gen == liveGen) showProcessing()
+            }
+            override fun onResults(results: Bundle?) {
+                if (gen != liveGen) return
+                liveDictating = false
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                val target = livePendingLang ?: liveLanguageByCode(Prefs.liveLanguage(this@QuickTypeKeyboardService))
+                livePendingLang = null
+                hideVoicePanel()
+                if (!heard.isNullOrBlank()) {
+                    translateVoiceText(heard, target)
+                } else {
+                    setStatus("Didn't catch that")
+                }
+            }
+            override fun onError(error: Int) {
+                if (gen != liveGen) return
+                liveDictating = false
+                livePendingLang = null
+                voiceOrb.processing = true
+                voiceStatus.text = voiceError(error)
+                main.postDelayed(hideVoiceLater, 1600)
+            }
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
-        liveTranslated.append(' ')
-        liveTurn.setLength(0)
-        expectedCursor = -1
-        if (live != null && !liveFailed) voiceStatus.text = "Listening…"
+        sr.startListening(intent)
     }
 
-    /** The translation is done: release the microphone and close the panel. */
-    private fun closeLiveAfterTurn() {
-        val session = live ?: return
-        liveGen++ // the session's own close callback is no longer needed
-        live = null
-        session.cancel()
-        if (liveHeard.isNotBlank()) {
-            Prefs.recordMicSession(this, liveHeard.toString().trim(), liveTranslated.toString().trim())
-        }
-        hideVoicePanel()
-        setStatus("Translated - tap 🎙 Live to speak again")
-    }
-
-    private fun stopLive() {
-        val session = live ?: return
+    /** Stops active Voice Translate recording and translates into [targetLang] (or the saved choice). */
+    private fun stopLive(targetLang: LiveLanguage? = null) {
+        if (targetLang != null) livePendingLang = targetLang
+        val target = livePendingLang ?: liveLanguageByCode(Prefs.liveLanguage(this))
         voiceOrb.processing = true
-        voiceStatus.text = "Finishing…"
-        session.stop()
+        voiceStatus.text = "Translating to ${target.label}…"
+        voiceRecorder?.stop()
+        if (liveDictating) recognizer?.stopListening()
     }
 
-    /** The language chip on the panel: switches to the next language and restarts listening. */
-    private fun nextLiveLanguage() {
-        val i = LIVE_LANGUAGES.indexOfFirst { it.second == Prefs.liveLanguage(this) }
-        Prefs.setLiveLanguage(this, LIVE_LANGUAGES[(i + 1) % LIVE_LANGUAGES.size].second)
-        refreshLiveAloudBtn()
-        if (live != null) {
-            currentInputConnection?.finishComposingText()
-            liveTurn.setLength(0)
-            liveGen++
-            live?.cancel()
-            live = null
-            startLive()
+    private fun currentVoiceInsertSpan(): Span {
+        refreshSelection()
+        return selectedSpan() ?: Span(fieldKey(), if (selStart >= 0) minOf(selStart, selEnd) else -1, "")
+    }
+
+    /** Sends an in-memory WAV clip to the LLM and streams the translation into the Review Card. */
+    private fun translateVoiceWav(wav: ByteArray, lang: LiveLanguage, existingSource: Span? = null) {
+        val source = existingSource ?: currentVoiceInsertSpan()
+        runAi(
+            working = "Translating voice to ${lang.label}…",
+            make = { out ->
+                PendingRewrite(
+                    style = RewriteStyle.TRANSLATE,
+                    prompt = null,
+                    source = source,
+                    rewritten = out,
+                    language = lang.label,
+                    languageCode = lang.code,
+                    voiceWav = wav,
+                )
+            },
+            forTranslation = true,
+        ) { req -> AiClient.translateAudio(req, wav, lang.aiName) }
+    }
+
+    /** Translates captured speech text using the active LLM and streams into the Review Card. */
+    private fun translateVoiceText(spoken: String, lang: LiveLanguage, existingSource: Span? = null) {
+        val source = existingSource ?: currentVoiceInsertSpan()
+        runAi(
+            working = "Translating to ${lang.label}…",
+            make = { out ->
+                PendingRewrite(
+                    style = RewriteStyle.TRANSLATE,
+                    prompt = null,
+                    source = source,
+                    rewritten = out,
+                    language = lang.label,
+                    languageCode = lang.code,
+                    voiceTranscript = spoken,
+                )
+            },
+            forTranslation = true,
+        ) { req -> AiClient.rewrite(req, RewriteStyle.TRANSLATE, spoken, lang.aiName) }
+    }
+
+    /** Populates a horizontal row of language chips with [selectedCode] highlighted in brand orange. */
+    private fun populateLanguageChips(
+        container: LinearLayout,
+        selectedCode: String,
+        enabled: Boolean,
+        onPick: (LiveLanguage) -> Unit,
+    ) {
+        container.removeAllViews()
+        val p = palette
+        LIVE_LANGUAGES.forEachIndexed { idx, lang ->
+            val selected = lang.code == selectedCode
+            container.addView(TextView(this).apply {
+                text = lang.label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(if (selected) p.onBrand else p.textPrimary)
+                background = if (selected) {
+                    ThemePalette.orangeGradient(this@QuickTypeKeyboardService, p, radiusDp = 14f)
+                } else {
+                    ThemePalette.selectableRounded(
+                        this@QuickTypeKeyboardService,
+                        fill = p.pillBg,
+                        pressedFill = p.kbKeyPressed,
+                        radiusDp = 14f,
+                    )
+                }
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                isEnabled = enabled
+                alpha = if (enabled) 1f else 0.5f
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { if (idx > 0) marginStart = dp(6) }
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    onPick(lang)
+                }
+            })
         }
     }
 
     private fun toggleLiveAloud() {
         val on = !Prefs.liveSpeakAloud(this)
         Prefs.setLiveSpeakAloud(this, on)
-        live?.speakAloud = on
+        if (!on) speechAloud?.stop()
         refreshLiveAloudBtn()
     }
 
     private fun refreshLiveAloudBtn() {
-        val code = Prefs.liveLanguage(this)
-        val label = LIVE_LANGUAGES.firstOrNull { it.second == code }?.first ?: "English"
-        liveLangBtn.text = "To: $label"
-        liveLangBtn.setTextColor(palette.brandStart)
-        liveLangBtn.background = ThemePalette.selectableRounded(
-            this, fill = palette.brandSoft, pressedFill = palette.kbKeyPressed, radiusDp = 12f,
-        )
         val on = Prefs.liveSpeakAloud(this)
         liveAloudBtn.text = if (on) "🔊 Aloud" else "🔈 Silent"
         liveAloudBtn.setTextColor(if (on) palette.brandStart else palette.kbMutedText)
@@ -2344,7 +2578,6 @@ class QuickTypeKeyboardService : InputMethodService() {
         const val DOUBLE_TAP_MS = 300L
         /** An unknown word typed this many times is added to the user's words. */
         const val LEARN_AFTER = 5
-        private const val LIVE_TAG = "QuickTypeLive"
         private const val MAX_RECOVER_WORD = 30
 
         /** Held-key accents, most common first (Hungarian ő/ű included). */

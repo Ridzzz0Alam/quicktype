@@ -1,10 +1,13 @@
 package com.example.quicktype
 
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /** The rewrite buttons shown on the keyboard toolbar. Add your own here. */
 enum class RewriteStyle(val label: String, val instruction: String) {
@@ -99,6 +102,9 @@ enum class Provider(
 
     /** Whether the user picks from a fetched model list (otherwise the model name is typed). */
     val listsModels get() = this != ANTHROPIC
+
+    /** Whether this provider can accept recorded WAV audio directly (or via its own transcription API). */
+    val supportsAudioInput get() = this == GEMINI || this == OPENAI || this == OPENROUTER
 }
 
 /**
@@ -112,6 +118,8 @@ object AiClient {
     private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
     private const val ANTHROPIC_VERSION = "2023-06-01"
     private const val OLLAMA_BASE = "https://ollama.com/api"
+    private const val GEMINI_NATIVE_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+    private const val OPENAI_TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions"
     private const val USER_AGENT = "QuickType-Android"
 
     /** A provider, key and model to send a request to. */
@@ -217,6 +225,43 @@ object AiClient {
     }
 
     /**
+     * Transcribes & translates a recorded 16 kHz mono WAV clip into [translateTo] using the
+     * active translation provider/key.
+     * - Gemini: sends raw WAV directly via Gemini's native inlineData endpoint (streaming).
+     * - OpenAI: transcribes the WAV via /v1/audio/transcriptions using the same key, then streams the translation.
+     * - OpenRouter: sends raw WAV via OpenAI-compatible input_audio content blocks (streaming).
+     */
+    fun translateAudio(req: Request, wavBytes: ByteArray, translateTo: String): String {
+        val target = req.forTranslation()
+        val system = "You are an expert speech translator. Listen carefully to the voice recording someone" +
+            " made on their phone keyboard and translate what they said into $translateTo, the way a native" +
+            " speaker would naturally write it." +
+            " The speaker may speak any language, mix languages (such as Bangla, Hindi or Urdu mixed with" +
+            " English), pause, or use filler words (um, uh, like) or self-corrections (\"Tuesday, no wait," +
+            " Wednesday\"): ignore fillers, apply self-corrections, and translate the intended meaning accurately." +
+            " Match the speaker's tone and formality (casual stays casual, polite stays polite), with natural" +
+            " phrasing, idioms, grammar, spelling and punctuation in $translateTo." +
+            " If they are already speaking $translateTo, transcribe it cleanly with punctuation." +
+            target.about + target.appHint +
+            " Reply with ONLY the translated text - no quotes, no notes, no preamble, no explanation."
+        val sink = target.onPartial
+        val emit: ((String) -> Unit)? = if (sink == null) null else { raw -> visible(raw)?.let(sink) }
+        val out = when (target.provider) {
+            Provider.GEMINI -> geminiAudioChat(target.apiKey, target.model, system, wavBytes, emit)
+            Provider.OPENAI -> {
+                val transcript = openAiTranscribe(target.apiKey, wavBytes)
+                if (transcript.isBlank()) throw IOException("Didn't hear any speech in the recording")
+                return rewrite(target, RewriteStyle.TRANSLATE, transcript, translateTo)
+            }
+            Provider.OPENROUTER -> openAiAudioChat(
+                target.provider.chatUrl!!, target.apiKey, target.model, system, wavBytes, emit,
+            )
+            else -> throw IOException("${target.provider.label} doesn't accept raw audio directly")
+        }
+        return cleanUp(out)
+    }
+
+    /**
      * A free-form prompt typed in the keyboard's "Type here…" bar.
      * With [text]: apply the instruction to it. Without: write new text from the prompt.
      */
@@ -318,6 +363,181 @@ object AiClient {
             }
         }
         return out.toString()
+    }
+
+    /**
+     * Native Gemini multimodal audio call (inlineData audio/wav). Streams via SSE when [emit] is set.
+     */
+    private fun geminiAudioChat(
+        apiKey: String, model: String, system: String, wavBytes: ByteArray, emit: ((String) -> Unit)?,
+    ): String {
+        val cleanModel = model.removePrefix("models/").trim()
+        val encodedModel = URLEncoder.encode(cleanModel, "UTF-8")
+        val url = if (emit != null) {
+            "$GEMINI_NATIVE_BASE/$encodedModel:streamGenerateContent?alt=sse"
+        } else {
+            "$GEMINI_NATIVE_BASE/$encodedModel:generateContent"
+        }
+        // The key goes in a header, never in the web address (addresses end up in logs).
+        val keyHeader = mapOf("x-goog-api-key" to apiKey.trim())
+        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            .put(
+                "contents", JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put(
+                            "parts", JSONArray()
+                                .put(JSONObject().put("text", "Listen to this recording and translate it."))
+                                .put(
+                                    JSONObject().put(
+                                        "inlineData",
+                                        JSONObject().put("mimeType", "audio/wav").put("data", b64),
+                                    )
+                                )
+                        )
+                )
+            )
+
+        fun extractText(json: JSONObject): String {
+            json.optJSONObject("error")?.let { throw IOException(it.optString("message").ifBlank { it.toString() }) }
+            val parts = json.optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts") ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until parts.length()) {
+                val p = parts.optJSONObject(i) ?: continue
+                if (p.optBoolean("thought", false)) continue
+                val t = p.optString("text")
+                if (t.isNotEmpty() && t != "null") sb.append(t)
+            }
+            return sb.toString()
+        }
+
+        if (emit == null) {
+            val json = JSONObject(request("POST", url, keyHeader, body))
+            return extractText(json)
+        }
+        val out = StringBuilder()
+        stream("POST", url, keyHeader, body) { line ->
+            if (!line.startsWith("data:")) return@stream
+            val data = line.substring(5).trim()
+            if (data.isEmpty() || data == "[DONE]") return@stream
+            val json = runCatching { JSONObject(data) }.getOrNull() ?: return@stream
+            val piece = extractText(json)
+            if (piece.isNotEmpty()) {
+                out.append(piece)
+                emit(out.toString())
+            }
+        }
+        return out.toString()
+    }
+
+    /**
+     * OpenAI-compatible multimodal chat with input_audio (used by OpenRouter audio-capable models).
+     */
+    private fun openAiAudioChat(
+        url: String, apiKey: String, model: String, system: String, wavBytes: ByteArray, emit: ((String) -> Unit)?,
+    ): String {
+        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val userContent = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", "Listen to this recording and translate it."))
+            .put(
+                JSONObject()
+                    .put("type", "input_audio")
+                    .put("input_audio", JSONObject().put("data", b64).put("format", "wav"))
+            )
+        val body = JSONObject()
+            .put("model", model)
+            .put("stream", emit != null)
+            .put(
+                "messages", JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", system))
+                    .put(JSONObject().put("role", "user").put("content", userContent))
+            )
+        val headers = mapOf("Authorization" to "Bearer ${apiKey.trim()}")
+        try {
+            if (emit == null) {
+                val json = JSONObject(request("POST", url, headers, body))
+                return json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
+            }
+            val out = StringBuilder()
+            stream("POST", url, headers, body) { line ->
+                if (!line.startsWith("data:")) return@stream
+                val data = line.substring(5).trim()
+                if (data.isEmpty() || data == "[DONE]") return@stream
+                val json = runCatching { JSONObject(data) }.getOrNull() ?: return@stream
+                json.optJSONObject("error")?.let { throw IOException(it.optString("message").ifBlank { it.toString() }) }
+                val piece = json.optJSONArray("choices")?.optJSONObject(0)
+                    ?.optJSONObject("delta")?.optString("content").orEmpty()
+                if (piece.isNotEmpty() && piece != "null") {
+                    out.append(piece)
+                    emit(out.toString())
+                }
+            }
+            return out.toString()
+        } catch (e: IOException) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("HTTP 400") || msg.contains("HTTP 404") || msg.contains("HTTP 422")) {
+                throw IOException("This model doesn't support audio input - pick an audio model (e.g. Gemini) in AI settings")
+            }
+            throw e
+        }
+    }
+
+    /**
+     * Transcribes a WAV clip using OpenAI's /v1/audio/transcriptions endpoint (multipart/form-data).
+     * Tries gpt-4o-mini-transcribe first, then falls back to whisper-1 if unavailable.
+     */
+    private fun openAiTranscribe(apiKey: String, wavBytes: ByteArray): String {
+        val models = listOf("gpt-4o-mini-transcribe", "whisper-1")
+        var lastError: IOException? = null
+        for (model in models) {
+            try {
+                return multipartTranscribe(apiKey, model, wavBytes)
+            } catch (e: IOException) {
+                lastError = e
+                val m = e.message.orEmpty()
+                if (model != models.last() && (m.contains("HTTP 400") || m.contains("HTTP 404"))) continue
+                throw e
+            }
+        }
+        throw lastError ?: IOException("Transcription failed")
+    }
+
+    private fun multipartTranscribe(apiKey: String, model: String, wavBytes: ByteArray): String {
+        val boundary = "----QuickTypeBoundary${System.nanoTime()}"
+        val payload = ByteArrayOutputStream(wavBytes.size + 512).apply {
+            write("--$boundary\r\n".toByteArray())
+            write("Content-Disposition: form-data; name=\"model\"\r\n\r\n".toByteArray())
+            write("$model\r\n".toByteArray())
+            write("--$boundary\r\n".toByteArray())
+            write("Content-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n".toByteArray())
+            write("Content-Type: audio/wav\r\n\r\n".toByteArray())
+            write(wavBytes)
+            write("\r\n--$boundary--\r\n".toByteArray())
+        }.toByteArray()
+
+        val conn = (URL(OPENAI_TRANSCRIBE_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 60_000
+            setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            setRequestProperty("User-Agent", USER_AGENT)
+            doOutput = true
+            setFixedLengthStreamingMode(payload.size)
+        }
+        try {
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw IOException("HTTP $code: ${errorMessage(response)}")
+            return JSONObject(response).optString("text").trim()
+        } finally {
+            conn.disconnect()
+        }
     }
 
     /** Ollama streams one JSON object per line: {"message":{"content":"..."},"done":false}. */

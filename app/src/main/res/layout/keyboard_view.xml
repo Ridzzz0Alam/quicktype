@@ -181,6 +181,23 @@
                     android:src="@drawable/ic_close" />
             </LinearLayout>
 
+            <!-- Target language switcher shown on Voice/Text Translate responses -->
+            <HorizontalScrollView
+                android:id="@+id/ai_lang_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/ai_lang_chips"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
             <ScrollView
                 android:id="@+id/ai_response_box"
                 android:layout_width="match_parent"
@@ -202,6 +219,21 @@
                 android:layout_marginTop="12dp"
                 android:gravity="center"
                 android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btn_ai_speak"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="10dp"
+                    android:clickable="true"
+                    android:contentDescription="Speak translation aloud"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="🔊"
+                    android:textSize="15sp"
+                    android:visibility="gone" />
 
                 <LinearLayout
                     android:id="@+id/btn_ai_retry"
@@ -337,6 +369,23 @@
                     android:text="Tap to stop recording"
                     android:textSize="13sp" />
             </LinearLayout>
+
+            <!-- Target language chips shown during Voice Translate -->
+            <HorizontalScrollView
+                android:id="@+id/voice_lang_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/voice_lang_chips"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
         </LinearLayout>
 
         <!-- Layer 4: Emoji / Clipboard / Stickers / GIFs panel (filled in code by MediaPanel) -->
