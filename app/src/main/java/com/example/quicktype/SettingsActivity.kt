@@ -371,6 +371,8 @@ class SettingsActivity : Activity() {
         aiFeaturePills.removeAllViews()
         val pills = buildList {
             add("Streaming")
+            val tp = Prefs.translateProvider(this@SettingsActivity)
+            if (tp != null && tp != prov) add("Translate · ${tp.label}")
             if (Prefs.smartVoice(this@SettingsActivity)) add("Smart voice")
             if (Prefs.appAwareTone(this@SettingsActivity)) add("Match app")
             val customCount = Prefs.customPrompts(this@SettingsActivity).size
@@ -892,10 +894,31 @@ class SettingsActivity : Activity() {
                 }
             }
         }
+        var tKeyVisible = false
+        val tEyeBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_eye)
+            setColorFilter(p.textMuted)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = ThemePalette.softCircle(Color.TRANSPARENT, p.pillBg)
+            contentDescription = "Show or hide Translate API key"
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            setOnClickListener {
+                tKeyVisible = !tKeyVisible
+                val sel = tKeyInput.selectionEnd.coerceAtLeast(0)
+                tKeyInput.inputType = if (tKeyVisible) {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                } else {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
+                tKeyInput.setSelection(sel.coerceAtMost(tKeyInput.text.length))
+                setImageResource(if (tKeyVisible) R.drawable.ic_eye_off else R.drawable.ic_eye)
+            }
+        }
         val tKeyFrame = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(tKeyInput)
+            addView(tEyeBtn)
             addView(tPaste)
         }
         applyFocusBorder(tKeyFrame, tKeyInput)
@@ -1050,12 +1073,12 @@ class SettingsActivity : Activity() {
         testStatusText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(8) }
         }
-        connCard.addView(testStatusText)
 
         // 3. WRITING PERSONA: "About you" + quick-tap chips
         sheet.addView(connCard)
@@ -1244,6 +1267,7 @@ class SettingsActivity : Activity() {
         actionRow.addView(testBtn)
         actionRow.addView(saveBtn)
         sheet.addView(actionRow)
+        sheet.addView(testStatusText)
 
         // 4. AI BEHAVIOR: Smart voice, App-aware tone, Custom buttons
         sheet.addView(sheetSectionTitle("AI BEHAVIOR", p).apply {
@@ -1645,7 +1669,7 @@ class SettingsActivity : Activity() {
         ))
         typingCard.addView(divider())
         typingCard.addView(mutedText(
-            "Tips: tap 🌐 Translate on the keyboard and pick a language; hold a letter for accents (é, ö, ő…), hold . for ? ! and more, slide on the space bar to move the cursor."
+            "Tips: tap ✨ Ask on the keyboard for custom AI prompts (long-press for Settings), 🎙 Voice translate to speak & translate, 🌐 Translate for text; hold a letter for accents (é, ö, ő…), hold . for ? !, and slide on the space bar to move the cursor."
         ).apply { setPadding(0, dp(10), 0, dp(8)) })
         sheet.addView(typingCard)
 

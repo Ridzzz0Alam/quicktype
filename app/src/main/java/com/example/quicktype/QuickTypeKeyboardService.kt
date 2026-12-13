@@ -31,6 +31,7 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -93,9 +94,9 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var keysContainer: KeyTouchLayout
     private lateinit var toolbarScroll: View
     private lateinit var toolbar: LinearLayout
+    private lateinit var btnAskAi: TextView
     private lateinit var status: TextView
     private lateinit var btnHeaderMic: ImageView
-    private lateinit var btnHeaderToggle: ImageView
 
     // Inline AI Response overlay (Design/09.jpg)
     private lateinit var aiPanel: View
@@ -129,7 +130,16 @@ class QuickTypeKeyboardService : InputMethodService() {
     // Autocorrect & word suggestions (all offline, see WordEngine)
     private var words: WordEngine? = null
     private lateinit var suggestionStrip: LinearLayout
-    private var stripHeight = 0
+    /** True while the suggestion strip is displaying active word / prediction / shortcut slots. */
+    private var stripHasWordContent = false
+    /** Auto-clearing transient status shown in the suggestion strip (e.g. "Polishing…", errors). */
+    private var statusMessage: String? = null
+    private var statusSticky = false
+    private val clearStatusRunnable = Runnable { clearStatus() }
+    /** Recently copied text offered as a one-tap smart paste / quick reply chip when idle. */
+    private var recentClipText: String? = null
+    private var recentClipAt = 0L
+    private var dismissedClipText: String? = null
     /** The word being typed right before the cursor. */
     private val currentWord = StringBuilder()
     /** Where the cursor will be once the app has applied our edits; -1 = unknown. */
@@ -180,7 +190,6 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var palette: AppPalette = ThemePalette.Light
     private var keyStyle: KeyStyle = KeyStyle.DEFAULT
     private var showNumberRow = false
-    private var toolbarExpanded = true
 
     private var shift = Shift.OFF
     private val letterKeys = mutableListOf<Pair<TextView, Char>>()
@@ -247,10 +256,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
         toolbarScroll = root.findViewById(R.id.toolbar_scroll)
         toolbar = root.findViewById(R.id.toolbar)
+        btnAskAi = root.findViewById(R.id.btn_ask_ai)
         suggestionStrip = root.findViewById(R.id.suggestion_strip)
         status = root.findViewById(R.id.status)
         btnHeaderMic = root.findViewById(R.id.btn_header_mic)
-        btnHeaderToggle = root.findViewById(R.id.btn_header_toggle)
 
         aiPanel = root.findViewById(R.id.ai_response_panel)
         aiHeader = root.findViewById(R.id.ai_response_header)
@@ -277,12 +286,19 @@ class QuickTypeKeyboardService : InputMethodService() {
         headerBar = root.findViewById(R.id.header_bar)
         btnPromptClose = root.findViewById(R.id.btn_prompt_close)
         btnPromptSend = root.findViewById(R.id.btn_prompt_send)
-        status.setOnClickListener { if (!promptMode) enterPromptMode() }
+        btnAskAi.setOnClickListener {
+            performKeyHaptic(it)
+            enterPromptMode()
+        }
+        btnAskAi.setOnLongClickListener {
+            performKeyHaptic(it)
+            openSettings()
+            true
+        }
         btnPromptClose.setOnClickListener { exitPromptMode() }
         btnPromptSend.setOnClickListener { submitPrompt() }
 
         btnHeaderMic.setOnClickListener { startVoice() }
-        btnHeaderToggle.setOnClickListener { toggleToolbar() }
 
         aiClose.setOnClickListener {
             dismissAiPanel()
@@ -340,11 +356,20 @@ class QuickTypeKeyboardService : InputMethodService() {
         shift = Shift.OFF
         updateAutoShift()
         refreshSettingsAndTheme()
+        checkFreshClipboard()
         updateToolbarEnabled()
-        setStatus(if (isPasswordField) "AI is off in password fields" else "Type here…")
+        clearStatus()
+        if (isPasswordField) {
+            setStatus("AI is off in password fields")
+        } else {
+            refreshIdleStrip()
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        main.removeCallbacks(clearStatusRunnable)
+        statusMessage = null
+        statusSticky = false
         if (::keysContainer.isInitialized) keysContainer.cancelAll()
         resetWordTracking()
         exitPromptMode(clear = true)
@@ -441,16 +466,20 @@ class QuickTypeKeyboardService : InputMethodService() {
         )
         keysContainer.previewHost = rootView
 
+        btnAskAi.background = ThemePalette.selectableRounded(
+            this,
+            fill = p.brandSoft,
+            pressedFill = p.kbKeyPressed,
+            stroke = p.brandBorder,
+            radiusDp = 16f,
+        )
+        btnAskAi.setTextColor(p.brandStart)
+
         btnPromptSend.background = ThemePalette.orangeCircle(p)
         btnPromptSend.setColorFilter(p.onBrand)
         btnPromptClose.background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
         btnPromptClose.setColorFilter(p.kbMutedText)
         if (promptMode) showPromptBar()
-
-        btnHeaderToggle.background = ThemePalette.softCircle(p.pillBg, p.kbKeyPressed)
-        btnHeaderToggle.setColorFilter(p.kbMutedText)
-        btnHeaderToggle.rotation = if (toolbarExpanded) 0f else 180f
-
 
         // Style inline AI Response card (Design/09.jpg)
         aiPanel.setBackgroundColor(p.kbBg)
@@ -483,24 +512,17 @@ class QuickTypeKeyboardService : InputMethodService() {
         buildToolbar()
         buildKeys()
         applyOneHanded()
-        toolbarScroll.post {
-            if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) {
-                stripHeight = toolbarScroll.height
-            }
-        }
-    }
-
-    private fun toggleToolbar() {
-        toolbarExpanded = !toolbarExpanded
-        val stripShown = ::suggestionStrip.isInitialized && suggestionStrip.visibility == View.VISIBLE
-        toolbarScroll.visibility = if (toolbarExpanded && !stripShown) View.VISIBLE else View.GONE
-        btnHeaderToggle.animate().rotation(if (toolbarExpanded) 0f else 180f).setDuration(160).start()
+        updateToolbarEnabled()
+        if (!stripHasWordContent) refreshIdleStrip()
     }
 
     // ---------------------------------------------------------------- views
 
     /** True while the toolbar shows the Translate language choices instead of the AI buttons. */
     private var pickingLanguage = false
+
+    private fun canUndo(): Boolean =
+        lastOriginal != null && lastResult != null && lastResult?.field == fieldKey()
 
     private fun buildToolbar() {
         toolbar.removeAllViews()
@@ -522,24 +544,38 @@ class QuickTypeKeyboardService : InputMethodService() {
             }
             return
         }
-        // Built-in styles, then the user's own buttons, then Undo and one-handed mode.
-        val items = mutableListOf<Pair<String, () -> Unit>>()
+        // Contextual Undo appears first only right after an AI rewrite/insert, keeping the bar compact.
+        val items = mutableListOf<Triple<String, Boolean, () -> Unit>>()
+        if (canUndo()) {
+            items += Triple("Undo", false) { undo() }
+        }
         RewriteStyle.values().forEach { style ->
-            items += style.label to when (style) {
+            items += Triple(style.label, false, when (style) {
                 RewriteStyle.TRANSLATE -> { { showLanguagePicker(true) } }
                 RewriteStyle.REPLY -> { { replyToClipboard() } }
                 else -> { { rewrite(style) } }
-            }
+            })
             // The user's buttons go right after the most used ones, where they are easy to reach.
-            if (style == RewriteStyle.TRANSLATE) items += "🎙 Voice translate" to { startLive() }
-            if (style == RewriteStyle.REPLY) customPrompts.forEach { c -> items += c.label to { rewrite(null, custom = c) } }
+            if (style == RewriteStyle.TRANSLATE) items += Triple("🎙 Voice translate", false) { startLive() }
+            if (style == RewriteStyle.REPLY) customPrompts.forEach { c -> items += Triple(c.label, false) { rewrite(null, custom = c) } }
         }
-        items += "Undo" to { undo() }
-        items += (if (oneHanded == OneHanded.OFF) "One-hand" else "Full width") to { toggleOneHanded() }
-        items.forEachIndexed { idx, (label, onClick) ->
+        items += Triple(if (oneHanded == OneHanded.OFF) "One-hand" else "Full width", true) { toggleOneHanded() }
+        items += Triple("⚙ Settings", true) { openSettings() }
+        items.forEachIndexed { idx, (label, alwaysEnabled, onClick) ->
             if (idx > 0) toolbar.addView(toolbarDivider(p))
-            toolbar.addView(makeToolbarItem(label, onClick))
+            toolbar.addView(makeToolbarItem(label, onClick).apply {
+                if (alwaysEnabled) tag = TOOLBAR_ALWAYS_ENABLED
+            })
         }
+        updateToolbarEnabled()
+    }
+
+    private fun openSettings() {
+        hideMediaPanel()
+        startActivity(
+            Intent(this, SettingsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        )
     }
 
     private fun showLanguagePicker(show: Boolean) {
@@ -562,7 +598,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             text = label
             gravity = Gravity.CENTER
             setTextColor(palette.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             background = ThemePalette.selectableRounded(
                 this@QuickTypeKeyboardService,
@@ -570,7 +606,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 pressedFill = palette.kbKeyPressed,
                 radiusDp = 12f,
             )
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(10), dp(5), dp(10), dp(5))
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -579,16 +615,21 @@ class QuickTypeKeyboardService : InputMethodService() {
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(dp(2), 0, dp(2), 0) }
+            ).apply { setMargins(dp(1), 0, dp(1), 0) }
         }
 
     private fun updateToolbarEnabled() {
         if (!::toolbar.isInitialized) return
         val enabled = !isPasswordField && !busy
+        if (::btnAskAi.isInitialized) {
+            btnAskAi.isEnabled = enabled
+            btnAskAi.alpha = if (enabled) 1f else 0.4f
+        }
         for (i in 0 until toolbar.childCount) {
             val child = toolbar.getChildAt(i)
-            child.isEnabled = enabled
-            child.alpha = if (enabled) 1f else 0.4f
+            val ok = enabled || child.tag == TOOLBAR_ALWAYS_ENABLED
+            child.isEnabled = ok
+            child.alpha = if (ok) 1f else 0.4f
         }
     }
 
@@ -1394,11 +1435,17 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     /**
-     * Three word slots in the suggestion strip (empty ones are left blank). [highlight] or, with
-     * [highlightFirst], the first word is shown in orange as the one space will use.
+     * Three word slots in the dedicated suggestion strip (Row 2, always shown alongside Row 1's AI
+     * bar). [highlight] or, with [highlightFirst], the first word is shown in orange as the one
+     * space will use.
      */
     private fun showWordSlots(items: List<Pair<String, () -> Unit>>, highlightFirst: Boolean, highlight: String? = null) {
         if (!::suggestionStrip.isInitialized) return
+        if (aiReviewOpen()) return hideSuggestions() // tapping a word would change text under the card
+        if (statusMessage != null && !statusSticky) {
+            main.removeCallbacks(clearStatusRunnable)
+            statusMessage = null
+        }
         val strip = suggestionStrip
         val p = palette
         strip.removeAllViews()
@@ -1410,7 +1457,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(if (primary) p.brandStart else p.kbKeyText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * labelScale.coerceAtMost(1.3f))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * labelScale.coerceAtMost(1.3f))
                 typeface = if (primary) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setPadding(dp(6), 0, dp(6), 0)
                 if (onClick != null) {
@@ -1436,17 +1483,18 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
         repeat(3 - minOf(3, items.size)) { slot("", false, null) }
 
-        if (strip.visibility != View.VISIBLE) {
-            if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) stripHeight = toolbarScroll.height
-            strip.layoutParams = strip.layoutParams.apply { height = if (stripHeight > 0) stripHeight else dp(38) }
-            strip.visibility = View.VISIBLE
-            toolbarScroll.visibility = View.GONE
-        }
+        stripHasWordContent = true
+        strip.visibility = View.VISIBLE
     }
 
     /** While typing ";ma": the matching shortcuts, tap one to put its text in. */
     private fun showShortcutSuggestions(typed: String, matches: List<Map.Entry<String, String>>) {
         if (!::suggestionStrip.isInitialized) return
+        if (aiReviewOpen()) return hideSuggestions() // tapping a word would change text under the card
+        if (statusMessage != null && !statusSticky) {
+            main.removeCallbacks(clearStatusRunnable)
+            statusMessage = null
+        }
         val p = palette
         suggestionStrip.removeAllViews()
         matches.forEachIndexed { i, (key, text) ->
@@ -1476,19 +1524,147 @@ class QuickTypeKeyboardService : InputMethodService() {
                 }
             })
         }
-        if (suggestionStrip.visibility != View.VISIBLE) {
-            if (toolbarScroll.visibility == View.VISIBLE && toolbarScroll.height > 0) stripHeight = toolbarScroll.height
-            suggestionStrip.layoutParams = suggestionStrip.layoutParams.apply { height = if (stripHeight > 0) stripHeight else dp(38) }
-            suggestionStrip.visibility = View.VISIBLE
-            toolbarScroll.visibility = View.GONE
-        }
+        stripHasWordContent = true
+        suggestionStrip.visibility = View.VISIBLE
     }
 
     private fun hideSuggestions() {
-        if (!::suggestionStrip.isInitialized || suggestionStrip.visibility != View.VISIBLE) return
-        suggestionStrip.visibility = View.GONE
-        suggestionStrip.removeAllViews()
-        toolbarScroll.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
+        stripHasWordContent = false
+        refreshIdleStrip()
+    }
+
+    private fun suggestionsRowWanted(): Boolean = fieldAllowsWords && (suggestionsOn || nextWordOn)
+
+    private fun freshClipText(): String? {
+        if (!Prefs.clipboardHistoryEnabled(this) || isPasswordField) return null
+        val text = recentClipText ?: return null
+        if (text == dismissedClipText) return null
+        if (SystemClock.elapsedRealtime() - recentClipAt > RECENT_CLIP_MS) return null
+        if (looksLikeSecret(text)) return null
+        return text
+    }
+
+    /**
+     * True for copied text that is probably a password or key: one word with no spaces that
+     * mixes at least three of lowercase, uppercase, digits and symbols ("Xk9#pQ2m", API keys).
+     * Older Android versions don't mark copied passwords as sensitive, so check the text itself.
+     * Links, emails and plain number codes (one-time codes) are still offered.
+     */
+    private fun looksLikeSecret(text: String): Boolean {
+        val t = text.trim()
+        if (t.length < 8 || t.any { it.isWhitespace() }) return false
+        if (t.startsWith("http://") || t.startsWith("https://") || t.startsWith("www.")) return false
+        if (Regex("^[^@\\s]+@[^@\\s]+\\.[a-zA-Z]{2,}$").matches(t)) return false
+        val kinds = listOf(
+            t.any { it.isLowerCase() },
+            t.any { it.isUpperCase() },
+            t.any { it.isDigit() },
+            t.any { !it.isLetterOrDigit() },
+        ).count { it }
+        return kinds >= 3 || (t.length >= 20 && kinds >= 2)
+    }
+
+    /**
+     * Renders Row 2 when no word/prediction/shortcut slots are showing:
+     * 1. Active transient status message (auto-clears when not busy),
+     * 2. Recent clipboard smart-paste (+ one-tap Reply for message-like text),
+     * 3. Clean fixed-height quiet space (so keys never jump) or GONE when suggestions are off.
+     */
+    private fun refreshIdleStrip() {
+        if (!::suggestionStrip.isInitialized) return
+        val strip = suggestionStrip
+        val p = palette
+
+        val msg = statusMessage
+        if (msg != null) {
+            stripHasWordContent = false
+            strip.removeAllViews()
+            strip.addView(TextView(this).apply {
+                text = msg
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(if (statusSticky) p.brandStart else p.kbMutedText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = if (statusSticky) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
+                setPadding(dp(8), 0, dp(8), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT,
+                )
+            })
+            strip.visibility = View.VISIBLE
+            return
+        }
+
+        if (stripHasWordContent) return
+
+        val clip = if (aiReviewOpen()) null else freshClipText()
+        if (clip != null) {
+            strip.removeAllViews()
+            val singleLine = clip.replace('\n', ' ').trim()
+            val canQuickReply = singleLine.length >= 8 && singleLine.any { it.isLetter() } && singleLine.contains(' ')
+            strip.addView(TextView(this).apply {
+                text = "📋 $singleLine"
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(p.kbKeyText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setPadding(dp(10), 0, dp(10), 0)
+                background = ThemePalette.selectableRounded(
+                    this@QuickTypeKeyboardService, fill = p.pillBg, pressedFill = p.kbKeyPressed, radiusDp = 12f,
+                )
+                layoutParams = LinearLayout.LayoutParams(0, dp(26), 1f)
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    click(KeyKind.STANDARD)
+                    dismissedClipText = clip
+                    commit(clip)
+                    refreshIdleStrip()
+                }
+            })
+            if (canQuickReply) {
+                strip.addView(TextView(this).apply {
+                    text = "✨ Reply"
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setTextColor(p.brandStart)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(dp(10), 0, dp(10), 0)
+                    background = ThemePalette.selectableRounded(
+                        this@QuickTypeKeyboardService, fill = p.brandSoft, pressedFill = p.kbKeyPressed, radiusDp = 12f,
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, dp(26),
+                    ).apply { marginStart = dp(6) }
+                    setOnClickListener {
+                        performKeyHaptic(it)
+                        dismissedClipText = clip
+                        refreshIdleStrip()
+                        replyToClipboard(message = clip)
+                    }
+                })
+            }
+            strip.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_close)
+                setColorFilter(p.kbMutedText)
+                contentDescription = "Dismiss clipboard suggestion"
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(4) }
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    dismissedClipText = clip
+                    refreshIdleStrip()
+                }
+            })
+            strip.visibility = View.VISIBLE
+            return
+        }
+
+        strip.removeAllViews()
+        strip.visibility = if (suggestionsRowWanted()) View.VISIBLE else View.GONE
     }
 
     /** A tapped suggestion replaces the word being typed and adds a space. */
@@ -1735,7 +1911,27 @@ class QuickTypeKeyboardService : InputMethodService() {
         val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
         Prefs.addClipboardItem(this, text)
+        recentClipText = text
+        recentClipAt = SystemClock.elapsedRealtime()
+        dismissedClipText = null
         mediaPanel?.onClipboardChanged()
+        if (!stripHasWordContent && statusMessage == null) refreshIdleStrip()
+    }
+
+    /** Picks up a clip copied right before the keyboard opened (within [RECENT_CLIP_MS]). */
+    private fun checkFreshClipboard() {
+        if (!Prefs.clipboardHistoryEnabled(this) || isPasswordField) return
+        val clip = runCatching { clipboard?.primaryClip }.getOrNull() ?: return
+        val desc = clip.description ?: return
+        if (desc.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
+        if (clip.itemCount == 0) return
+        val age = System.currentTimeMillis() - desc.timestamp
+        if (age !in 0..RECENT_CLIP_MS) return
+        val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
+        if (text.isNotEmpty() && text != dismissedClipText) {
+            recentClipText = text
+            recentClipAt = SystemClock.elapsedRealtime() - age
+        }
     }
 
     /** Sends a saved sticker / GIF into the app, if the app accepts images here. */
@@ -1779,7 +1975,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         }.start()
     }
 
-    // ---------------------------------------------------------------- "Type here…" prompt bar
+    // ---------------------------------------------------------------- "Ask AI" prompt bar
 
     private fun enterPromptMode() {
         if (isPasswordField) return setStatus("AI is off in password fields")
@@ -1801,26 +1997,27 @@ class QuickTypeKeyboardService : InputMethodService() {
         promptMode = false
         if (!::headerBar.isInitialized) return
         headerBar.background = null
-        status.ellipsize = android.text.TextUtils.TruncateAt.END
-        status.setTextColor(palette.kbMutedText)
+        status.visibility = View.GONE
         btnPromptClose.visibility = View.GONE
         btnPromptSend.visibility = View.GONE
+        btnAskAi.visibility = View.VISIBLE
+        toolbarScroll.visibility = View.VISIBLE
         btnHeaderMic.visibility = View.VISIBLE
-        btnHeaderToggle.visibility = View.VISIBLE
         setShift(Shift.OFF)
         updateAutoShift()
-        setStatus("")
     }
 
-    /** Draws the bar as an active input: orange outline, the prompt so far and a cursor. */
+    /** Draws Row 1 as an active prompt input: orange outline, the prompt so far and a cursor. */
     private fun showPromptBar() {
         if (!::headerBar.isInitialized) return
         val p = palette
         headerBar.background = ThemePalette.roundedCard(
             this, fill = p.kbKey, stroke = p.brandStart, radiusDp = 18f, strokeDp = 1.4f,
         )
+        btnAskAi.visibility = View.GONE
+        toolbarScroll.visibility = View.GONE
         btnHeaderMic.visibility = View.GONE
-        btnHeaderToggle.visibility = View.GONE
+        status.visibility = View.VISIBLE
         btnPromptClose.visibility = View.VISIBLE
         btnPromptSend.visibility = View.VISIBLE
         if (promptBuffer.isEmpty()) {
@@ -1879,6 +2076,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         setPanelButtonsEnabled(true)
         hideMediaPanel()
         aiPanel.visibility = View.VISIBLE
+        hideSuggestions() // no word taps while the review card is open
         setStatus(if (pending.insertable) "Review & tap Insert" else "How your message comes across")
         if (pending.isVoiceTranslate && Prefs.liveSpeakAloud(this)) {
             speechAloud?.speak(pending.rewritten, pending.languageCode ?: Prefs.liveLanguage(this))
@@ -1896,6 +2094,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (aiPanel.visibility != View.VISIBLE) {
             hideMediaPanel()
             aiPanel.visibility = View.VISIBLE
+            hideSuggestions() // no word taps while the review card is open
         }
     }
 
@@ -1962,8 +2161,15 @@ class QuickTypeKeyboardService : InputMethodService() {
             aiGen++
             setBusy(false)
         }
-        if (::aiPanel.isInitialized) aiPanel.visibility = View.GONE
+        if (::aiPanel.isInitialized && aiPanel.visibility == View.VISIBLE) {
+            aiPanel.visibility = View.GONE
+            // Bring back the suggestions that were held back while the card was open.
+            if (currentWord.isNotEmpty() || contextWord != null) refreshSuggestions()
+        }
     }
+
+    /** True while the AI review card is showing. */
+    private fun aiReviewOpen(): Boolean = ::aiPanel.isInitialized && aiPanel.visibility == View.VISIBLE
 
     private fun retryPendingRewrite() {
         val pending = pendingRewrite ?: return
@@ -2011,7 +2217,8 @@ class QuickTypeKeyboardService : InputMethodService() {
                 pending.rewritten,
             )
             dismissAiPanel()
-            setStatus("Inserted - tap Undo to restore")
+            buildToolbar()
+            setStatus("Inserted · tap Undo to restore")
             return
         }
         val at = locate(pending.source)
@@ -2035,7 +2242,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             promptBuffer.setLength(0) // used; the bar starts empty next time
         }
         dismissAiPanel()
-        setStatus("Inserted - tap Undo to restore")
+        buildToolbar()
+        setStatus("Inserted · tap Undo to restore")
     }
 
     private fun undo() {
@@ -2047,6 +2255,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         replaceRange(at, at + result.text.length, original)
         lastOriginal = null
         lastResult = null
+        buildToolbar()
         setStatus("Restored")
     }
 
@@ -2122,7 +2331,31 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun setStatus(text: String) {
-        if (::status.isInitialized) status.text = text.ifBlank { "Type here…" }
+        main.removeCallbacks(clearStatusRunnable)
+        if (text.isBlank()) {
+            clearStatus()
+            return
+        }
+        statusMessage = text
+        // In a password field the "AI is off" notice is the only thing the row shows: keep it.
+        statusSticky = busy || isPasswordField
+        refreshIdleStrip()
+        if (!statusSticky) {
+            main.postDelayed(clearStatusRunnable, STATUS_AUTO_CLEAR_MS)
+        }
+    }
+
+    private fun clearStatus() {
+        main.removeCallbacks(clearStatusRunnable)
+        val hadStatus = statusMessage != null
+        statusMessage = null
+        statusSticky = false
+        if (!hadStatus) return
+        if (currentWord.isNotEmpty() || contextWord != null) {
+            refreshSuggestions()
+        } else {
+            refreshIdleStrip()
+        }
     }
 
     // ---------------------------------------------------------------- voice
@@ -2235,6 +2468,17 @@ class QuickTypeKeyboardService : InputMethodService() {
         hideVoicePanel()
     }
 
+    /** Scales the voice orb with keyboard height so the overlay never clips on compact heights. */
+    private fun voiceOrbDp(forLiveTranslate: Boolean): Int {
+        val base = if (forLiveTranslate) {
+            if (showNumberRow) 104 else 86
+        } else {
+            if (showNumberRow) 128 else 112
+        }
+        val scaled = (base * heightPercent / 100f).toInt()
+        return if (forLiveTranslate) scaled.coerceIn(68, 112) else scaled.coerceIn(88, 132)
+    }
+
     private fun setVoiceOrbSize(dpSize: Int) {
         val px = dp(dpSize)
         val lp = voiceOrb.layoutParams
@@ -2248,7 +2492,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun showVoicePanel() {
         listening = true
         main.removeCallbacks(hideVoiceLater)
-        setVoiceOrbSize(132)
+        setVoiceOrbSize(voiceOrbDp(forLiveTranslate = false))
         voiceStatus.text = "Listening…"
         voicePartial.text = "Tap to stop recording"
         voiceHeader.text = "VOICE INPUT"
@@ -2272,7 +2516,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         voiceOrb.stop()
         voicePanel.visibility = View.GONE
         voiceLangScroll.visibility = View.GONE
-        setStatus(if (isPasswordField) "AI is off in password fields" else "Type here…")
+        setStatus("")
     }
 
     private fun voiceError(code: Int) = when (code) {
@@ -2311,7 +2555,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         hideMediaPanel()
         main.removeCallbacks(hideVoiceLater)
         livePendingLang = null
-        setVoiceOrbSize(108)
+        setVoiceOrbSize(voiceOrbDp(forLiveTranslate = true))
         voiceHeader.text = "VOICE TRANSLATE"
         liveAloudBtn.visibility = View.VISIBLE
         refreshLiveAloudBtn()
@@ -2506,9 +2750,10 @@ class QuickTypeKeyboardService : InputMethodService() {
     ) {
         container.removeAllViews()
         val p = palette
+        var selectedChip: View? = null
         LIVE_LANGUAGES.forEachIndexed { idx, lang ->
             val selected = lang.code == selectedCode
-            container.addView(TextView(this).apply {
+            val chip = TextView(this).apply {
                 text = lang.label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -2535,7 +2780,17 @@ class QuickTypeKeyboardService : InputMethodService() {
                     performKeyHaptic(it)
                     onPick(lang)
                 }
-            })
+            }
+            if (selected) selectedChip = chip
+            container.addView(chip)
+        }
+        val scroller = container.parent as? HorizontalScrollView
+        val targetView = selectedChip
+        if (scroller != null && targetView != null) {
+            scroller.post {
+                val target = targetView.left - (scroller.width - targetView.width) / 2
+                scroller.scrollTo(target.coerceAtLeast(0), 0)
+            }
         }
     }
 
@@ -2579,6 +2834,9 @@ class QuickTypeKeyboardService : InputMethodService() {
         /** An unknown word typed this many times is added to the user's words. */
         const val LEARN_AFTER = 5
         private const val MAX_RECOVER_WORD = 30
+        private const val RECENT_CLIP_MS = 120_000L
+        private const val STATUS_AUTO_CLEAR_MS = 2_600L
+        private const val TOOLBAR_ALWAYS_ENABLED = "always_enabled"
 
         /** Held-key accents, most common first (Hungarian ő/ű included). */
         val ACCENTS: Map<Char, List<String>> = mapOf(

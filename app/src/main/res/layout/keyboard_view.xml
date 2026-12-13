@@ -8,20 +8,66 @@
     android:paddingTop="8dp"
     android:paddingBottom="6dp">
 
-    <!-- Top Command Header: prompt/status + orange Mic & Chevron buttons (Design/02, 03, 06, 14) -->
+    <!-- Row 1: Unified AI Toolbar (✨ Ask + scrollable AI pills + orange Mic), morphs into Prompt Mode input -->
     <LinearLayout
         android:id="@+id/header_bar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="40dp"
         android:layout_marginStart="8dp"
         android:layout_marginEnd="8dp"
+        android:layout_marginBottom="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingTop="2dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="4dp">
+        android:paddingStart="2dp"
+        android:paddingEnd="2dp">
 
+        <TextView
+            android:id="@+id/btn_ask_ai"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:clickable="true"
+            android:contentDescription="Ask AI"
+            android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="✨ Ask"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
+
+        <HorizontalScrollView
+            android:id="@+id/toolbar_scroll"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:fadingEdgeLength="16dp"
+            android:requiresFadingEdge="horizontal"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/toolbar"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="2dp"
+                android:paddingEnd="4dp" />
+        </HorizontalScrollView>
+
+        <ImageView
+            android:id="@+id/btn_header_mic"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:clickable="true"
+            android:contentDescription="Voice input"
+            android:focusable="true"
+            android:padding="6dp"
+            android:src="@drawable/ic_mic" />
+
+        <!-- Prompt Mode views: replace the AI bar inline while typing a prompt -->
         <TextView
             android:id="@+id/status"
             android:layout_width="0dp"
@@ -29,93 +75,50 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:clickable="true"
-            android:focusable="true"
+            android:paddingStart="10dp"
             android:paddingTop="6dp"
+            android:paddingEnd="4dp"
             android:paddingBottom="6dp"
-            android:text="Type here…"
-            android:textColor="@color/kb_muted_text"
-            android:textSize="13sp" />
+            android:textSize="13.5sp"
+            android:visibility="gone" />
 
-        <ImageView
-            android:id="@+id/btn_header_mic"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="8dp"
-            android:clickable="true"
-            android:contentDescription="Voice input"
-            android:focusable="true"
-            android:padding="7dp"
-            android:src="@drawable/ic_mic" />
-
-        <ImageView
-            android:id="@+id/btn_header_toggle"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="8dp"
-            android:clickable="true"
-            android:contentDescription="Toggle AI bar"
-            android:focusable="true"
-            android:padding="7dp"
-            android:src="@drawable/ic_chevron_down" />
-
-        <!-- Shown only while typing a prompt in the "Type here…" bar -->
         <ImageView
             android:id="@+id/btn_prompt_close"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="8dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
             android:clickable="true"
             android:contentDescription="Cancel prompt"
             android:focusable="true"
-            android:padding="9dp"
+            android:padding="8dp"
             android:src="@drawable/ic_close"
             android:visibility="gone" />
 
         <ImageView
             android:id="@+id/btn_prompt_send"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="8dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="2dp"
             android:clickable="true"
             android:contentDescription="Send prompt"
             android:focusable="true"
-            android:padding="7dp"
+            android:padding="6dp"
             android:src="@drawable/ic_arrow_up"
             android:visibility="gone" />
     </LinearLayout>
 
-    <!-- AI Rewrite Strip (Design/02, 06 orange suggestion bar aesthetic) -->
-    <HorizontalScrollView
-        android:id="@+id/toolbar_scroll"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:id="@+id/toolbar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="6dp" />
-    </HorizontalScrollView>
-
-    <!-- Word suggestions: takes the AI strip's place while a word is being typed -->
+    <!-- Row 2: Dedicated fixed-height suggestion strip (autocorrect, next-word, smart paste, status) -->
     <LinearLayout
         android:id="@+id/suggestion_strip"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="34dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="8dp"
-        android:paddingTop="2dp"
+        android:paddingTop="1dp"
         android:paddingEnd="8dp"
-        android:paddingBottom="6dp"
-        android:visibility="gone" />
+        android:paddingBottom="3dp" />
 
     <!-- Layered body: Keys + Inline AI Response Card (Design/09) + Voice Input Overlay (Design/04, 16) -->
     <FrameLayout
