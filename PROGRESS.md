@@ -1,8 +1,8 @@
 # QuickType progress
 
-Last updated: 2026-12-13. `main` is at 08b3996 (Banglish detection fix), after
+Last updated: 2026-12-13. `main` is at 19256b2 (Voice translate), after
 5618329 ("Add Banglish words, next-word suggestions and a dictionary editor").
-The OnePlus 7 runs 08b3996; the Galaxy S23 Ultra runs 5618329 (install the new APK there).
+The OnePlus 7 runs 19256b2; the Galaxy S23 Ultra runs 5618329 (install the new APK there).
 
 ## What the keyboard does now
 
@@ -33,7 +33,10 @@ The OnePlus 7 runs 08b3996; the Galaxy S23 Ultra runs 5618329 (install the new A
 - Providers: Ollama Cloud (default), Anthropic, Gemini, GPT, OpenRouter, OpenCode.
 - Replies stream into the review panel as they arrive.
 - Translate can use its own provider, model and key.
-- Live translate (Gemini Live API, `LiveTranslate.kt`): speak, and it translates.
+- Voice translate (`LiveTranslate.kt`): speak, tap the orb, and the recording is translated.
+  Gemini, GPT and OpenRouter get the audio directly; other providers use the phone's speech
+  recognition first. Pick the language before, during or after; 🔊 reads the result aloud.
+  (This replaced the real-time Gemini Live version.)
 - Voice typing with an animated listening orb (`VoiceOrbView.kt`).
 
 **App settings screen** (`SettingsActivity.kt`)
@@ -49,8 +52,8 @@ The OnePlus 7 runs 08b3996; the Galaxy S23 Ultra runs 5618329 (install the new A
 
 ## Still open
 
-1. Live translate's language choice needs more work (decide what to change).
-2. Confirm autocorrect in WhatsApp, and Live translate on the OnePlus.
+1. Voice translate is tested with Gemini on the OnePlus; GPT, OpenRouter and the speech-recognition route are not.
+2. Confirm autocorrect in WhatsApp.
 3. GPT, OpenRouter and OpenCode are untested (no keys yet).
 4. Custom toolbar buttons with the wrapped AI pills are untested.
 5. "Save to QuickType" (share an image to import it as a sticker) was never checked on a phone.
