@@ -304,6 +304,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         super.onStartInputView(info, restarting)
         isPasswordField = isPassword(info)
         fieldAllowsWords = allowsWordFeatures(info)
+        // Field type only, never the text: shows why a field has no autocorrect/suggestions.
+        android.util.Log.d(
+            "QuickTypeField",
+            "${info.packageName} type=0x${Integer.toHexString(info.inputType)} " +
+                "opts=0x${Integer.toHexString(info.imeOptions)} words=$fieldAllowsWords",
+        )
         noLearning = (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
         pickingLanguage = false
         selStart = info.initialSelStart
@@ -1065,18 +1071,36 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun wordFeaturesActive() = (promptMode || fieldAllowsWords) && (autocorrectOn || suggestionsOn)
 
-    /** No autocorrect or suggestions in passwords, email addresses, web addresses and filters. */
+    /**
+     * Autocorrect and suggestions work in every text field except passwords, email addresses
+     * and web addresses. The "no suggestions" flag is ignored on purpose: many apps (chat apps,
+     * search boxes, web pages) set it only to hide the spell-check underline, and other
+     * keyboards still suggest and correct there.
+     */
     private fun allowsWordFeatures(info: EditorInfo): Boolean {
         if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
         if (isPassword(info)) return false
-        if (info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0) return false
         return when (info.inputType and InputType.TYPE_MASK_VARIATION) {
             InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
             InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_URI,
-            InputType.TYPE_TEXT_VARIATION_FILTER -> false
+            InputType.TYPE_TEXT_VARIATION_URI -> false
             else -> true
         }
+    }
+
+    /**
+     * The keyboard lost track of the word (an app moved the cursor its own way, or the user
+     * tapped into the text): pick up the word before the cursor again, so suggestions come back.
+     */
+    private fun resumeWordAtCursor() {
+        if (promptMode || !fieldAllowsWords || !wordFeaturesActive() || currentWord.isNotEmpty()) return
+        val ic = currentInputConnection ?: return
+        val after = ic.getTextAfterCursor(1, 0)
+        if (!after.isNullOrEmpty() && after[0].isLetterOrDigit()) return // inside a word: leave it
+        val word = wordBeforeCursor()
+        if (word.isEmpty()) return
+        currentWord.append(word)
+        refreshSuggestions()
     }
 
     /** A word just ended with [sep]: fix it if it's a typo, then type [sep]. */
@@ -1219,6 +1243,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 resetWordTracking()
                 expectedCursor = pos
                 lastSyncedCursor = pos
+                resumeWordAtCursor()
             }
         }
     }
