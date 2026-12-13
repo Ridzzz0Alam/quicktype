@@ -1,10 +1,13 @@
 package com.example.quicktype
 
+import android.content.ClipDescription
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import java.io.FileNotFoundException
@@ -19,6 +22,18 @@ class StickerProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String? =
         context?.let { StickerStore.resolve(it, uri) }?.let { StickerStore.mimeOf(it) }
+
+    override fun getStreamTypes(uri: Uri, mimeTypeFilter: String): Array<String>? {
+        val mime = getType(uri) ?: return null
+        val types = if (mime == "image/webp") arrayOf(mime, StickerStore.WA_STICKER_MIME) else arrayOf(mime)
+        return types.filter { ClipDescription.compareMimeTypes(it, mimeTypeFilter) }.toTypedArray().ifEmpty { null }
+    }
+
+    // Also hands a WebP over when an app asks for WhatsApp's sticker type.
+    override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor? {
+        if (getStreamTypes(uri, mimeTypeFilter) == null) return super.openTypedAssetFile(uri, mimeTypeFilter, opts)
+        return AssetFileDescriptor(openFile(uri, "r"), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+    }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Read only")

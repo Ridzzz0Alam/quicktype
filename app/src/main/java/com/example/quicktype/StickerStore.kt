@@ -24,6 +24,17 @@ object StickerStore {
 
     fun isGif(file: File) = file.extension.equals("gif", ignoreCase = true)
 
+    /** The MIME type WhatsApp (and apps copying it) accepts for real stickers, animated or not. */
+    const val WA_STICKER_MIME = "image/webp.wasticker"
+
+    /** True for an animated WebP (VP8X header with the animation flag) or a GIF. */
+    fun isAnimated(file: File): Boolean = runCatching {
+        if (isGif(file)) return true
+        val h = ByteArray(21)
+        val n = file.inputStream().use { it.read(h) }
+        n == 21 && String(h, 0, 4) == "RIFF" && String(h, 8, 8) == "WEBPVP8X" && (h[20].toInt() and 0x02) != 0
+    }.getOrDefault(false)
+
     /** Newest first. [gifs] picks the GIF tab or the sticker tab. */
     fun list(ctx: Context, gifs: Boolean): List<File> =
         dir(ctx).listFiles().orEmpty()

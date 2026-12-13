@@ -1957,9 +1957,14 @@ class QuickTypeKeyboardService : InputMethodService() {
         Thread {
             var send: java.io.File? = file
             var sendMime = mime
-            if (!accepts(mime)) {
-                // A static sticker can still go as PNG; a GIF can't without losing its animation.
+            var flattened = false
+            if (mime == "image/webp" && accepts(StickerStore.WA_STICKER_MIME)) {
+                // WhatsApp's own sticker type: it shows the sticker (animated ones move) instead of a photo.
+                sendMime = StickerStore.WA_STICKER_MIME
+            } else if (!accepts(mime)) {
+                // A WebP or JPEG can still go as PNG, but only its first frame; a GIF can't.
                 if (mime != "image/gif" && accepts("image/png")) {
+                    flattened = StickerStore.isAnimated(file)
                     send = StickerStore.pngCopy(this, file)
                     sendMime = "image/png"
                 } else {
@@ -1980,7 +1985,11 @@ class QuickTypeKeyboardService : InputMethodService() {
                 val ok = runCatching {
                     ic.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
                 }.getOrDefault(false)
-                setStatus(if (ok) "" else "Couldn't send it here")
+                setStatus(when {
+                    !ok -> "Couldn't send it here"
+                    flattened -> "This app only takes still images, so it was sent without the animation"
+                    else -> ""
+                })
             }
         }.start()
     }
