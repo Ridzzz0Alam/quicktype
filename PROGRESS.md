@@ -1,10 +1,17 @@
 # QuickType progress
 
-Last updated: 2026-12-13. `main` is at 19256b2 (Voice translate), after
+Last updated: 2026-12-13. `main` is at 46dd9e5 (new top bar), after
 5618329 ("Add Banglish words, next-word suggestions and a dictionary editor").
-The OnePlus 7 runs 19256b2; the Galaxy S23 Ultra runs 5618329 (install the new APK there).
+The OnePlus 7 runs 46dd9e5; the Galaxy S23 Ultra runs 5618329 (install the new APK there).
 
 ## What the keyboard does now
+
+**Top of the keyboard**
+- Row 1: ✨ Ask (type a request to the AI; long-press opens settings), the AI buttons, the mic.
+- Row 2: word suggestions and next-word guesses, plus short status messages that clear by
+  themselves. Empty while an AI review card is open, so a tap can't change the text under it.
+- Undo shows only right after an AI insert. Smart paste offers text copied in the last
+  2 minutes (never text that looks like a password or key).
 
 **Typing**
 - QWERTY keyboard with a number/symbol layer, emoji panel, clipboard history, stickers and GIFs.
