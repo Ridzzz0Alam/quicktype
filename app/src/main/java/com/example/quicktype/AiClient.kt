@@ -14,15 +14,48 @@ enum class RewriteStyle(val label: String, val instruction: String) {
     POLISH("✨ Polish", "Improve clarity, grammar and flow while keeping the original tone."),
     TRANSLATE("🌐 Translate", ""), // instruction built from the chosen language in AiClient.rewrite
     REPLY("💬 Reply", ""), // writes a reply to a copied message: AiClient.reply
-    FORMAL("Formal", "Make it professional, clear and polite."),
-    FRIENDLY("Friendly", "Make it warm, casual and friendly."),
-    SHORTER("Shorter", "Make it as concise as possible without losing meaning."),
-    FIX("Fix typos", "Only fix spelling, grammar and punctuation. Change nothing else."),
-    ELABORATE("Elaborate", "Expand it into fuller, natural sentences: add helpful detail, but no new facts."),
-    BULLETS("Bullets", "Turn it into a clean, short bullet list (one point per line, starting with \"• \")."),
-    EMOJIFY("Emojify", "Keep the words, and add a few fitting emoji where they feel natural."),
-    CONTINUE("Continue", "Return the text exactly as it is, followed by one or two sentences that naturally continue it."),
-    TONE("Tone check", ""), // describes how the text sounds instead of rewriting it: AiClient.toneCheck
+    TONE("🎭 Tone check", ""), // describes how the text sounds instead of rewriting it: AiClient.toneCheck
+    FORMAL("👔 Formal", "Make it professional, clear and polite."),
+    FRIENDLY("😊 Friendly", "Make it warm, casual and friendly."),
+    SHORTER("✂️ Shorter", "Make it as concise as possible without losing meaning."),
+    FIX("✏️ Fix typos", "Only fix spelling, grammar and punctuation. Change nothing else."),
+    ELABORATE("📝 Elaborate", "Expand it into fuller, natural sentences: add helpful detail, but no new facts."),
+    BULLETS("📃 Bullets", "Turn it into a clean, short bullet list (one point per line, starting with \"• \")."),
+    EMOJIFY("🎉 Emojify", "Keep the words, and add a few fitting emoji where they feel natural."),
+    CONTINUE("✍️ Continue", "Return the text exactly as it is, followed by one or two sentences that naturally continue it."),
+    ;
+
+    /** The label without its leading emoji, for card headers and history. */
+    val plainLabel get() = label.substringAfter(' ')
+}
+
+/**
+ * Which script the AI writes Bangla in. AUTO keeps the script of the user's own text
+ * (Bengali script stays Bengali script, Banglish stays Banglish).
+ */
+enum class BanglaScript(val key: String, val label: String, val hint: String) {
+    AUTO(
+        "auto", "Match my text",
+        " If the user's text is in Bangla, keep its script: Bangla in Bengali script stays in Bengali script," +
+            " and Banglish (Bangla typed in English letters) stays in Banglish." +
+            " Never switch it to the other script or into English.",
+    ),
+    BANGLA(
+        "bangla", "বাংলা",
+        " If the user's text is in Bangla, either in Bengali script or in Banglish (Bangla typed in English" +
+            " letters), write your answer in Bengali script.",
+    ),
+    BANGLISH(
+        "banglish", "Banglish",
+        " If the user's text is in Bangla, either in Bengali script or in Banglish, write your answer in" +
+            " Banglish: Bangla in English letters, spelled the way people type it in chats (for example" +
+            " \"ami valo achi, tumi kemon acho?\").",
+    ),
+    ;
+
+    companion object {
+        fun of(key: String?): BanglaScript = values().firstOrNull { it.key == key } ?: AUTO
+    }
 }
 
 /** A one-tap toolbar button the user made in the QuickType app: a label and what the AI should do. */
@@ -137,17 +170,20 @@ object AiClient {
         val onPartial: ((String) -> Unit)? = null,
         /** Where Translate goes, when it differs from the main provider or model; null = same as above. */
         val translation: Target? = null,
+        /** The script Bangla answers are written in. */
+        val script: BanglaScript = BanglaScript.AUTO,
     ) {
         /** This request sent to the Translate provider and model instead of the main ones. */
         fun forTranslation(): Request {
             val t = translation ?: return this
             if (t.apiKey.isBlank()) throw IOException("Add your ${t.provider.label} API key for Translate in AI settings")
             if (t.provider == provider && t.apiKey == apiKey && t.model == model) return this
-            return Request(t.provider, t.apiKey, t.model, role, app, onPartial)
+            return Request(t.provider, t.apiKey, t.model, role, app, onPartial, script = script)
         }
 
         val about get() = if (role.isNotBlank()) " The writer describes themselves as: $role." else ""
         val appHint get() = app?.let { " ${it.hint}" }.orEmpty()
+        val scriptHint get() = script.hint
     }
 
     /** Rewrites [text] with a toolbar style, or with [instruction] for a custom button. */
@@ -155,6 +191,14 @@ object AiClient {
         req: Request, style: RewriteStyle?, text: String,
         translateTo: String = "English", instruction: String? = null,
     ): String {
+        // "Banglish" in AI settings: Translate to Bangla answers in English letters too.
+        @Suppress("NAME_SHADOWING")
+        val translateTo = if (req.script == BanglaScript.BANGLISH && translateTo.startsWith("Bengali")) {
+            "Bengali (Bangla), written in English letters the way people type Banglish in chats" +
+                " (for example \"ami valo achi\"), not in Bengali script"
+        } else {
+            translateTo
+        }
         val system = when (style) {
             RewriteStyle.TRANSLATE ->
                 "You are an expert translator. Translate the message someone typed on their phone keyboard" +
@@ -173,12 +217,12 @@ object AiClient {
             // Fixing typos must not change the style, so the app hint is left out.
             RewriteStyle.FIX ->
                 "You rewrite text that someone typed on their phone keyboard. " + style.instruction + req.about +
-                    " Keep the same language as the input." +
+                    " Keep the same language as the input." + req.scriptHint +
                     " Reply with ONLY the corrected text - no quotes, no preamble, no explanation."
             else ->
                 "You rewrite text that someone typed on their phone keyboard. " +
                     (instruction ?: style?.instruction.orEmpty()) + req.about + req.appHint +
-                    " Keep the same language as the input and keep the meaning." +
+                    " Keep the same language as the input and keep the meaning." + req.scriptHint +
                     " Reply with ONLY the rewritten text - no quotes, no preamble, no explanation."
         }
         return complete(if (style == RewriteStyle.TRANSLATE) req.forTranslation() else req, system, text)
@@ -190,6 +234,7 @@ object AiClient {
             " before sending it." + req.about + req.appHint +
             " In at most two short sentences, say how it sounds (for example friendly, blunt, formal, unclear)" +
             " and, only if it could land badly, one concrete tip. Answer in the same language as the message." +
+            req.scriptHint +
             " No preamble."
         return complete(req, system, text)
     }
@@ -203,7 +248,7 @@ object AiClient {
             req.about + req.appHint +
             " Language: if they wrote a draft or said what they want to say, write the reply in the language" +
             " they wrote that in, and never translate their words into another language. Only when they gave" +
-            " neither, reply in the language of the message." +
+            " neither, reply in the language of the message." + req.scriptHint +
             " Sound like a real person and keep it short unless the message needs more." +
             " Reply with ONLY the reply text - no quotes, no preamble, no explanation."
         val user = buildString {
@@ -219,6 +264,25 @@ object AiClient {
             }
         }
         return complete(req, system, user)
+    }
+
+    /**
+     * Up to three short, different replies to [message] for one-tap use in the suggestion row,
+     * in the message's own language (and the user's Bangla script choice).
+     */
+    fun replyIdeas(req: Request, message: String): List<String> {
+        val system = "Someone copied a message they received and wants quick replies to tap." +
+            req.about + req.appHint +
+            " Write exactly 3 different short replies they could send, each at most 8 words: for example" +
+            " one yes or positive, one no or not now, and one question or neutral, if that fits the message." +
+            " Sound like a real person texting. Reply in the language of the message." + req.scriptHint +
+            " Put each reply on its own line, with no numbers, bullets, quotes or anything else."
+        val out = complete(req, system, "Message I received:\n$message")
+        return out.lines()
+            .map { it.trim().replace(Regex("^(?:[-*•]|\\d+[.)])\\s*"), "").trim().trim('"', '“', '”').trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(3)
     }
 
     /**
@@ -279,11 +343,12 @@ object AiClient {
         val tail = " Reply with ONLY the text to put in their text box - no quotes, no preamble, no explanation."
         return if (text.isNotBlank()) {
             val system = "You edit text that someone typed on their phone keyboard by following their instruction." +
-                req.about + req.appHint + " Unless the instruction says otherwise, keep the same language as the text." + tail
+                req.about + req.appHint + " Unless the instruction says otherwise, keep the same language as the text." +
+                req.scriptHint + tail
             complete(req, system, "Instruction: $instruction\n\nText:\n$text")
         } else {
             val system = "You write text for someone typing on their phone keyboard, following their request " +
-                "(for example a message, reply, or note)." + req.about + req.appHint + tail
+                "(for example a message, reply, or note)." + req.about + req.appHint + req.scriptHint + tail
             complete(req, system, instruction)
         }
     }

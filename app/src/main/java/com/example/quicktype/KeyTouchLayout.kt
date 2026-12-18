@@ -31,8 +31,13 @@ class KeyAction(
     val alternates: (() -> List<String>)? = null,
     /** Types the alternate the finger was on when lifted. */
     val onAlternate: ((String) -> Unit)? = null,
-    /** Horizontal slide on the key (space bar): called with whole steps, negative = left. */
+    /**
+     * Horizontal slide on the key (space bar): called with whole steps, negative = left.
+     * With [onSwipe] set, only a slide that starts after a short hold moves the cursor.
+     */
     val onSlide: ((Int) -> Unit)? = null,
+    /** A quick sideways flick across the key (space bar: switch language): -1 = left, 1 = right. */
+    val onSwipe: ((Int) -> Unit)? = null,
     /** Show the key's label in a bubble above it while pressed (letters, digits, symbols). */
     val preview: Boolean = false,
     val onCommit: () -> Unit,
@@ -52,6 +57,8 @@ class KeyAction(
  *   in a bubble above the key (drawn in [previewHost]'s overlay, so it can go above the keys).
  * - Holding a key with [KeyAction.alternates] opens an accent strip; slide to pick, lift to type.
  * - Sliding sideways on a key with [KeyAction.onSlide] (space) moves the cursor instead of typing.
+ *   If the key also has [KeyAction.onSwipe], a quick flick calls that instead, and the cursor
+ *   moves only when the finger holds still for a moment ([slideHoldMs]) before sliding.
  *
  * Keys keep their OnClickListener for accessibility services (TalkBack); normal
  * touches never reach them.
@@ -106,6 +113,12 @@ class KeyTouchLayout @JvmOverloads constructor(
     private var downY = 0f
     private var slideAnchorX = 0f
     private var sliding = false
+    private var swiping = false
+    private var swipeX = 0f
+    private var downTime = 0L
+    private val slideHoldMs = 250L
+    /** How far a flick must travel to count as a swipe. */
+    private val swipeMin = 36f * resources.displayMetrics.density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val slideStep = 11f * resources.displayMetrics.density
     private val longPressMs = 320L
@@ -156,6 +169,7 @@ class KeyTouchLayout @JvmOverloads constructor(
                 gesturePointer = ev.getPointerId(idx)
                 downX = ev.getX(idx)
                 downY = ev.getY(idx)
+                downTime = ev.eventTime
                 slideAnchorX = downX
                 if (action.alternates != null) postDelayed(showPopupRunnable, longPressMs)
                 listener?.onKeyDown(key, action)
@@ -172,9 +186,19 @@ class KeyTouchLayout @JvmOverloads constructor(
                             selectPopupAt(x)
                             continue
                         }
+                        if (swiping) { // space: a flick, decided when the finger lifts
+                            swipeX = x
+                            continue
+                        }
                         val onSlide = action.onSlide
                         if (onSlide != null) { // space: slide sideways to move the cursor
                             if (!sliding && Math.abs(x - downX) > touchSlop * 1.5f) {
+                                if (action.onSwipe != null && ev.eventTime - downTime < slideHoldMs) {
+                                    swiping = true
+                                    swipeX = x
+                                    preview.hide()
+                                    continue
+                                }
                                 sliding = true
                                 slideAnchorX = downX
                             }
@@ -250,6 +274,17 @@ class KeyTouchLayout @JvmOverloads constructor(
                 if (pick != null) action.onAlternate?.invoke(pick)
             }
             isGesture && sliding -> release(key, action, commit = false)
+            isGesture && swiping -> {
+                val dx = swipeX - downX
+                val onSwipe = action.onSwipe
+                if (onSwipe != null && Math.abs(dx) >= swipeMin) {
+                    release(key, action, commit = false)
+                    // Posted: switching language rebuilds the keys, which must not happen mid-touch.
+                    post { onSwipe(if (dx < 0) -1 else 1) }
+                } else {
+                    release(key, action, commit = true) // too short for a swipe: just a tap
+                }
+            }
             else -> release(key, action, commit = true)
         }
     }
@@ -258,6 +293,7 @@ class KeyTouchLayout @JvmOverloads constructor(
         removeCallbacks(showPopupRunnable)
         gesturePointer = -1
         sliding = false
+        swiping = false
         if (popupKey != null) {
             popupKey = null
             popupItems = emptyList()

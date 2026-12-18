@@ -375,6 +375,8 @@ class SettingsActivity : Activity() {
             if (tp != null && tp != prov) add("Translate · ${tp.label}")
             if (Prefs.smartVoice(this@SettingsActivity)) add("Smart voice")
             if (Prefs.appAwareTone(this@SettingsActivity)) add("Match app")
+            val script = Prefs.aiBanglaScript(this@SettingsActivity)
+            if (script != BanglaScript.AUTO) add("Bangla · ${script.label}")
             val customCount = Prefs.customPrompts(this@SettingsActivity).size
             if (customCount > 0) add("$customCount custom button${if (customCount == 1) "" else "s"}")
         }
@@ -1320,6 +1322,49 @@ class SettingsActivity : Activity() {
             },
         ))
         behaviorCard.addView(divider())
+        behaviorCard.addView(behaviorRow(
+            R.drawable.ic_globe, "Bangla in AI answers",
+            mutedText("The script rewrites, replies and Translate to Bangla come back in"),
+            // Nothing on the right (the choices go below). A bare View would take the whole width.
+            View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 0) },
+        ))
+        val scriptChips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        fun paintScriptChips() {
+            val current = Prefs.aiBanglaScript(this)
+            for (i in 0 until scriptChips.childCount) {
+                val chip = scriptChips.getChildAt(i) as TextView
+                val on = chip.tag == current
+                chip.setTextColor(if (on) p.brandStart else p.textMuted)
+                chip.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                chip.background = ThemePalette.roundedCard(
+                    this, fill = if (on) p.brandSoft else p.pillBg,
+                    stroke = if (on) p.brandBorder else p.pillBg, radiusDp = 14f,
+                )
+            }
+        }
+        BanglaScript.values().forEachIndexed { i, script ->
+            scriptChips.addView(TextView(this).apply {
+                text = script.label
+                tag = script
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { if (i > 0) marginStart = dp(8) }
+                setOnClickListener {
+                    Prefs.setAiBanglaScript(this@SettingsActivity, script)
+                    paintScriptChips()
+                    refreshAiCard()
+                }
+            })
+        }
+        paintScriptChips()
+        behaviorCard.addView(scriptChips)
+        behaviorCard.addView(divider())
         behaviorCard.addView(pairListEditor(
             p, title = "Your AI buttons",
             hint = "One-tap buttons on the keyboard's AI bar",
@@ -1620,6 +1665,12 @@ class SettingsActivity : Activity() {
         ))
         typingCard.addView(divider())
         typingCard.addView(typingRow(
+            R.drawable.ic_globe, "Bangla on the space bar",
+            mutedText("Swipe the space bar left or right to switch to Bangla: type in English letters (ami valo achi) and get Bangla script (আমি ভালো আছি). Hold space, then slide, to move the cursor"),
+            styledSwitch(p, Prefs.banglaKey(this)) { Prefs.setBanglaKey(this, it) },
+        ))
+        typingCard.addView(divider())
+        typingCard.addView(typingRow(
             R.drawable.ic_check, "Autocorrect",
             mutedText("Fixes typos when you press space. Backspace right after it to undo."),
             styledSwitch(p, Prefs.autocorrect(this)) { Prefs.setAutocorrect(this, it) },
@@ -1669,7 +1720,7 @@ class SettingsActivity : Activity() {
         ))
         typingCard.addView(divider())
         typingCard.addView(mutedText(
-            "Tips: tap ✨ Ask on the keyboard for custom AI prompts (long-press for Settings), 🎙 Voice translate to speak & translate, 🌐 Translate for text; hold a letter for accents (é, ö, ő…), hold . for ? !, and slide on the space bar to move the cursor."
+            "Tips: tap ✨ Ask on the keyboard for custom AI prompts, 🎙 Voice translate to speak & translate, the globe under the keys to translate text (hold it for voice translate), and the gear for settings. Hold a letter for accents (é, ö, ő…), hold . for ? !, swipe the space bar to switch English / Bangla, and hold space, then slide, to move the cursor."
         ).apply { setPadding(0, dp(10), 0, dp(8)) })
         sheet.addView(typingCard)
 

@@ -278,12 +278,14 @@
                     android:paddingEnd="22dp">
 
                     <ImageView
+                        android:id="@+id/ic_ai_insert"
                         android:layout_width="16dp"
                         android:layout_height="16dp"
                         android:layout_marginEnd="6dp"
                         android:src="@drawable/ic_arrow_up" />
 
                     <TextView
+                        android:id="@+id/tv_ai_insert"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Insert"
@@ -398,4 +400,51 @@
             android:layout_height="match_parent"
             android:visibility="gone" />
     </FrameLayout>
+
+    <!-- Bottom bar: settings and translate on the left, hide the keyboard on the right (swipe space for Bangla) -->
+    <LinearLayout
+        android:id="@+id/bottom_bar"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp">
+
+        <ImageView
+            android:id="@+id/btn_kb_settings"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:clickable="true"
+            android:contentDescription="QuickType settings"
+            android:focusable="true"
+            android:padding="7dp"
+            android:src="@drawable/ic_settings_gear" />
+
+        <ImageView
+            android:id="@+id/btn_kb_translate"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:clickable="true"
+            android:contentDescription="Translate"
+            android:focusable="true"
+            android:padding="7dp"
+            android:src="@drawable/ic_globe" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageView
+            android:id="@+id/btn_hide_keyboard"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:clickable="true"
+            android:contentDescription="Hide keyboard"
+            android:focusable="true"
+            android:padding="7dp"
+            android:src="@drawable/ic_chevron_down" />
+    </LinearLayout>
 </LinearLayout>

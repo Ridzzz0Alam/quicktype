@@ -82,7 +82,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             custom != null -> custom.label
             isVoiceTranslate && language != null -> "Voice to $language"
             style == RewriteStyle.TRANSLATE && language != null -> "Translate to $language"
-            else -> style?.label?.replace("✨ ", "")?.replace("🌐 ", "")?.replace("💬 ", "") ?: "Prompt"
+            else -> style?.plainLabel ?: "Prompt"
         }
         /** Tone check only describes the text; there is nothing to insert. */
         val insertable get() = style != RewriteStyle.TONE
@@ -111,6 +111,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var aiRetryIcon: ImageView
     private lateinit var aiRetryText: TextView
     private lateinit var aiInsertBtn: View
+    private lateinit var aiInsertIcon: ImageView
+    private lateinit var aiInsertText: TextView
     private var pendingRewrite: PendingRewrite? = null
 
     // "Type here…" prompt bar: while active, keys type into the prompt instead of the app.
@@ -140,6 +142,10 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var recentClipText: String? = null
     private var recentClipAt = 0L
     private var dismissedClipText: String? = null
+    /** Reply ideas: the copied message they are for, and the ideas (null while they load). */
+    private var ideasFor: String? = null
+    private var ideas: List<String>? = null
+    private var ideasGen = 0
     /** The word being typed right before the cursor. */
     private val currentWord = StringBuilder()
     /** Where the cursor will be once the app has applied our edits; -1 = unknown. */
@@ -161,6 +167,17 @@ class QuickTypeKeyboardService : InputMethodService() {
     /** A suggestion was picked and added a space after the word. */
     private var autoSpace = false
     private var lastAnalysis: WordEngine.Result? = null
+
+    // Phonetic Bangla: letters collect in romanBuf; the field shows its Bangla (shownBn) as
+    // composing text until space, punctuation or a tapped suggestion ends the word.
+    private var bangla = false
+    private var banglaKeyOn = true
+    private var phonetic: BanglaPhonetic? = null
+    private val romanBuf = StringBuilder()
+    private var shownBn = ""
+    private var bnCands: List<String> = emptyList()
+    /** The Bangla word just finished with a space, for next-word guesses. */
+    private var bnContext: String? = null
     private val suggestGen = java.util.concurrent.atomic.AtomicInteger()
     private val suggestExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -182,6 +199,9 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var labelScale = 1f
     private var oneHanded = OneHanded.OFF
     private lateinit var keysWrapper: LinearLayout
+    private lateinit var btnKbSettings: ImageView
+    private lateinit var btnKbTranslate: ImageView
+    private lateinit var btnHideKeyboard: ImageView
     private var sideColumn: LinearLayout? = null
     /** ";" was just typed at the start of a word: the next word may be a text shortcut. */
     private var shortcutStart = false
@@ -241,6 +261,34 @@ class QuickTypeKeyboardService : InputMethodService() {
         rootView = root.findViewById(R.id.keyboard_root)
         keysContainer = root.findViewById(R.id.keys)
         keysWrapper = root.findViewById(R.id.keys_wrapper)
+        btnKbSettings = root.findViewById(R.id.btn_kb_settings)
+        btnKbTranslate = root.findViewById(R.id.btn_kb_translate)
+        btnHideKeyboard = root.findViewById(R.id.btn_hide_keyboard)
+        btnKbSettings.setOnClickListener {
+            performKeyHaptic(it)
+            click(KeyKind.STANDARD)
+            openSettings()
+        }
+        // Translate: tap picks a language (as the AI bar's Translate does); hold for voice translate.
+        btnKbTranslate.setOnClickListener {
+            performKeyHaptic(it)
+            click(KeyKind.STANDARD)
+            if (busy) return@setOnClickListener
+            dismissAiPanel()
+            hideMediaPanel()
+            exitPromptMode() // the languages show in the AI bar, which the prompt bar hides
+            showLanguagePicker(!pickingLanguage)
+        }
+        btnKbTranslate.setOnLongClickListener {
+            performKeyHaptic(it)
+            if (!busy) startLive()
+            true
+        }
+        btnHideKeyboard.setOnClickListener {
+            performKeyHaptic(it)
+            click(KeyKind.STANDARD)
+            requestHideSelf(0)
+        }
         sideColumn = null
         mediaHost = root.findViewById(R.id.media_panel_host)
         mediaPanel?.release()
@@ -273,6 +321,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         aiRetryIcon = root.findViewById(R.id.ic_ai_retry)
         aiRetryText = root.findViewById(R.id.tv_ai_retry)
         aiInsertBtn = root.findViewById(R.id.btn_ai_insert)
+        aiInsertIcon = root.findViewById(R.id.ic_ai_insert)
+        aiInsertText = root.findViewById(R.id.tv_ai_insert)
 
         voicePanel = root.findViewById(R.id.voice_panel)
         voiceHeader = root.findViewById(R.id.voice_header)
@@ -445,6 +495,9 @@ class QuickTypeKeyboardService : InputMethodService() {
         heightPercent = Prefs.keyboardHeight(this)
         labelScale = Prefs.keyLabelSize(this) / 100f
         oneHanded = Prefs.oneHanded(this)
+        banglaKeyOn = Prefs.banglaKey(this)
+        bangla = banglaKeyOn && Prefs.banglaMode(this)
+        if (bangla) ensurePhonetic()
 
         if (!::rootView.isInitialized) return
         val p = palette
@@ -509,6 +562,13 @@ class QuickTypeKeyboardService : InputMethodService() {
         voiceStatus.setTextColor(p.textPrimary)
         voicePartial.setTextColor(p.kbMutedText)
 
+        btnHideKeyboard.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+        btnHideKeyboard.setColorFilter(p.kbMutedText)
+        btnKbSettings.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+        btnKbSettings.setColorFilter(p.kbMutedText)
+        btnKbTranslate.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+        btnKbTranslate.setColorFilter(p.kbMutedText)
+
         buildToolbar()
         buildKeys()
         applyOneHanded()
@@ -557,10 +617,9 @@ class QuickTypeKeyboardService : InputMethodService() {
             })
             // The user's buttons go right after the most used ones, where they are easy to reach.
             if (style == RewriteStyle.TRANSLATE) items += Triple("🎙 Voice translate", false) { startLive() }
-            if (style == RewriteStyle.REPLY) customPrompts.forEach { c -> items += Triple(c.label, false) { rewrite(null, custom = c) } }
+            if (style == RewriteStyle.TONE) customPrompts.forEach { c -> items += Triple(c.label, false) { rewrite(null, custom = c) } }
         }
-        items += Triple(if (oneHanded == OneHanded.OFF) "One-hand" else "Full width", true) { toggleOneHanded() }
-        items += Triple("⚙ Settings", true) { openSettings() }
+        items += Triple(if (oneHanded == OneHanded.OFF) "✋ One-hand" else "📱 Full width", true) { toggleOneHanded() }
         items.forEachIndexed { idx, (label, alwaysEnabled, onClick) ->
             if (idx > 0) toolbar.addView(toolbarDivider(p))
             toolbar.addView(makeToolbarItem(label, onClick).apply {
@@ -747,15 +806,21 @@ class QuickTypeKeyboardService : InputMethodService() {
             contentDescription = "Emoji, clipboard and stickers"
         })
         row4.addView(makeTextKey(",", 1f, keyH) { commit(",") })
+        val bnTyping = banglaTyping()
         row4.addView(makeTextKey(
-            "quicktype", 3.4f, keyH, sound = KeyKind.SPACE,
+            if (bnTyping) "বাংলা" else "quicktype", 3.4f, keyH, sound = KeyKind.SPACE,
             onSlide = { steps -> moveCursor(steps) },
+            onSwipe = if (banglaKeyOn) { _ -> toggleBangla() } else null,
         ) { typeSpace() }.apply {
             setTextColor(palette.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * labelScale)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         })
-        row4.addView(makeTextKey(".", 1f, keyH, alternates = { PERIOD_ALTERNATES }) { commit(".") })
+        if (bnTyping) {
+            row4.addView(makeTextKey("।", 1f, keyH, alternates = { BANGLA_PERIOD_ALTERNATES }) { commit("।") })
+        } else {
+            row4.addView(makeTextKey(".", 1f, keyH, alternates = { PERIOD_ALTERNATES }) { commit(".") })
+        }
         row4.addView(makeIconKey(
             iconRes = R.drawable.ic_enter,
             weight = 1.8f,
@@ -780,7 +845,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 { if (shift != Shift.OFF) list.map { it.uppercase() } else list }
             },
         ) {
-            commit(charLabel(c))
+            if (c.isLetter() && banglaTyping()) typeBangla(charLabel(c)) else commit(charLabel(c))
             if (shift == Shift.ON) setShift(Shift.OFF)
         }
         if (c.isLetter()) letterKeys += key to c
@@ -811,6 +876,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         special: Boolean = false, sound: KeyKind = KeyKind.STANDARD,
         alternates: (() -> List<String>)? = null,
         onSlide: ((Int) -> Unit)? = null,
+        onSwipe: ((Int) -> Unit)? = null,
         preview: Boolean = label.length == 1,
         onClick: () -> Unit,
     ): TextView = TextView(this).apply {
@@ -829,6 +895,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 alternates = alternates,
                 onAlternate = if (alternates != null) { alt -> typeAlternate(alt) } else null,
                 onSlide = onSlide,
+                onSwipe = onSwipe,
                 preview = preview,
                 onCommit = onClick,
             ),
@@ -960,6 +1027,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun updateAutoShift() {
         if (promptMode || shift == Shift.LOCKED || selStart != selEnd) return
+        if (banglaTyping()) return // Bangla has no capitals; Shift picks letters (T ট, D ড...)
         val info = currentInputEditorInfo ?: return
         val ic = currentInputConnection ?: return
         if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return
@@ -978,6 +1046,13 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     /** Space; a second space right after a word turns into ". " when the setting is on. */
     private fun typeSpace() {
+        if (romanBuf.isNotEmpty()) {
+            val word = finishBangla(sep = " ")
+            lastKeyWasSpace = true
+            bnContext = word
+            showBanglaPredictions()
+            return
+        }
         val again = lastKeyWasSpace
         val afterPick = autoSpace
         if (again && Prefs.doubleSpacePeriod(this)) {
@@ -985,7 +1060,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 val n = promptBuffer.length
                 if (n >= 2 && promptBuffer[n - 1] == ' ' && endsSentence(promptBuffer[n - 2])) {
                     promptBuffer.setLength(n - 1)
-                    commit(". ")
+                    commit(if (banglaTyping()) "। " else ". ")
                     return
                 }
             } else {
@@ -995,7 +1070,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                     resetWordTracking()
                     ic.beginBatchEdit()
                     ic.deleteSurroundingText(1, 0)
-                    ic.commitText(". ", 1)
+                    ic.commitText(if (banglaTyping()) "। " else ". ", 1)
                     ic.endBatchEdit()
                     noteEdit(1)
                     lastKeyWasSpace = false
@@ -1013,7 +1088,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         lastKeyWasSpace = true
     }
 
-    private fun endsSentence(c: Char) = c.isLetterOrDigit() || c == ')' || c == '"' || c == '\''
+    private fun endsSentence(c: Char) = c.isLetterOrDigit() || c == ')' || c == '"' || c == '\'' ||
+        Character.getType(c).let { it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.NON_SPACING_MARK.toInt() } // Bangla vowel signs
 
     /** Slide on the space bar: move the cursor [steps] characters (negative = left). */
     private fun moveCursor(steps: Int) {
@@ -1027,6 +1103,8 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     /** Types [text], keeping track of the word being typed for autocorrect and suggestions. */
     private fun commit(text: String) {
+        if (romanBuf.isNotEmpty()) finishBangla()
+        bnContext = null
         lastKeyWasSpace = false
         val hadAutoSpace = autoSpace
         autoSpace = false
@@ -1072,6 +1150,20 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun backspace() {
         lastKeyWasSpace = false
         autoSpace = false
+        bnContext = null
+        if (romanBuf.isNotEmpty()) {
+            // Inside a Bangla word: take back the last English letter typed.
+            romanBuf.setLength(romanBuf.length - 1)
+            if (romanBuf.isEmpty()) {
+                showBangla("")
+                if (!promptMode) currentInputConnection?.finishComposingText()
+                bnCands = emptyList()
+                hideSuggestions()
+            } else {
+                updateBangla()
+            }
+            return
+        }
         val undo = lastCorrection
         lastCorrection = null
         val resume = previousWord
@@ -1173,7 +1265,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         // Lost track of the word (see checkWordSync): read it back from the field.
         // Skipped right after a word was just finished ("end." + space).
         if (currentWord.isEmpty() && previousWord == null && !wordIsShortcut && autocorrectOn &&
-            fieldAllowsWords && !promptMode
+            fieldAllowsWords && !promptMode && !banglaTyping()
         ) {
             currentWord.append(wordBeforeCursor())
         }
@@ -1343,6 +1435,10 @@ class QuickTypeKeyboardService : InputMethodService() {
             lastSyncedCursor >= 0 && pos in minOf(lastSyncedCursor, exp)..maxOf(lastSyncedCursor, exp) -> Unit
             // Some apps (WhatsApp, Samsung's) report cursor moves in their own way. Before
             // forgetting the word, check whether the text still ends with it.
+            romanBuf.isNotEmpty() && textEndsWithShownBangla() -> {
+                expectedCursor = pos
+                lastSyncedCursor = pos
+            }
             currentWord.isNotEmpty() && textEndsWithCurrentWord() -> {
                 expectedCursor = pos
                 lastSyncedCursor = pos
@@ -1354,6 +1450,12 @@ class QuickTypeKeyboardService : InputMethodService() {
                 resumeWordAtCursor()
             }
         }
+    }
+
+    private fun textEndsWithShownBangla(): Boolean {
+        val shown = shownBn
+        if (shown.isEmpty()) return false
+        return currentInputConnection?.getTextBeforeCursor(shown.length, 0)?.toString() == shown
     }
 
     private fun textEndsWithCurrentWord(): Boolean {
@@ -1381,6 +1483,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     private fun resetWordTracking() {
+        if (romanBuf.isNotEmpty()) finishBangla()
+        bnContext = null
         contextWord = null
         currentWord.setLength(0)
         wordIsShortcut = false
@@ -1391,6 +1495,145 @@ class QuickTypeKeyboardService : InputMethodService() {
         lastAnalysis = null
         suggestGen.incrementAndGet()
         hideSuggestions()
+    }
+
+    // ---------------------------------------------------------------- phonetic Bangla
+
+    /** Letters turn into Bangla here: Bangla mode is on and the field takes words. */
+    private fun banglaTyping(): Boolean = bangla && (promptMode || fieldAllowsWords)
+
+    private fun ensurePhonetic(): BanglaPhonetic =
+        phonetic ?: BanglaPhonetic(this).also {
+            it.setPicks(Prefs.banglaPicks(this))
+            phonetic = it
+        }
+
+    /** Swiping the space bar sideways: English <-> Bangla. */
+    private fun toggleBangla() {
+        resetWordTracking()
+        bangla = !bangla
+        Prefs.setBanglaMode(this, bangla)
+        if (bangla) ensurePhonetic()
+        if (shift != Shift.LOCKED) setShift(Shift.OFF)
+        updateAutoShift()
+        buildKeys()
+        if (bangla && !promptMode && !fieldAllowsWords) setStatus("Bangla works in text fields; this one stays English")
+    }
+
+    /** A letter typed in Bangla mode: add it to the word and show the word in Bangla. */
+    private fun typeBangla(letter: String) {
+        lastKeyWasSpace = false
+        if (romanBuf.isEmpty()) {
+            if (currentWord.isNotEmpty()) resetWordTracking()
+            autoSpace = false
+            lastCorrection = null
+            previousWord = null
+            bnContext = null
+        }
+        romanBuf.append(letter)
+        updateBangla()
+    }
+
+    private fun updateBangla() {
+        val engine = ensurePhonetic()
+        val roman = romanBuf.toString()
+        bnCands = engine.candidates(roman)
+        showBangla(bnCands.firstOrNull() ?: roman)
+        showBanglaSlots()
+        // Longer words that start this way ("bhalob" -> ভালোবাসা): slower, so in the background.
+        val gen = suggestGen.incrementAndGet()
+        runCatching {
+            suggestExecutor.execute {
+                if (suggestGen.get() != gen) return@execute
+                val more = engine.completions(roman)
+                if (more.isEmpty()) return@execute
+                main.post {
+                    if (suggestGen.get() != gen || romanBuf.toString() != roman) return@post
+                    bnCands = (bnCands + more).distinct()
+                    showBanglaSlots()
+                }
+            }
+        }
+    }
+
+    /** Replaces the Bangla word in progress with [text] (composing text, so the app underlines it). */
+    private fun showBangla(text: String) {
+        if (text == shownBn) return
+        if (promptMode) {
+            if (promptBuffer.endsWith(shownBn)) promptBuffer.setLength(promptBuffer.length - shownBn.length)
+            promptBuffer.append(text)
+            showPromptBar()
+        } else {
+            val ic = currentInputConnection ?: return
+            if (selStart != selEnd) expectedCursor = -1 else noteEdit(text.length - shownBn.length)
+            ic.setComposingText(text, 1)
+        }
+        shownBn = text
+    }
+
+    /** As typed (English) | what space puts in | another Bangla spelling. */
+    private fun showBanglaSlots() {
+        if (!suggestionsOn || romanBuf.isEmpty()) return
+        val roman = romanBuf.toString()
+        val best = shownBn
+        val items = mutableListOf<Pair<String, () -> Unit>>(
+            roman to { pickBangla(roman) },
+            best to { pickBangla(best) },
+        )
+        bnCands.firstOrNull { it != best && it != roman }?.let { w -> items += w to { pickBangla(w) } }
+        showWordSlots(items, highlightFirst = false, highlight = best)
+    }
+
+    /** A tapped Bangla suggestion (or the English letters as typed): put it in with a space. */
+    private fun pickBangla(word: String) {
+        if (romanBuf.isEmpty()) return
+        val w = finishBangla(word, " ") ?: return
+        lastKeyWasSpace = true
+        autoSpace = true
+        bnContext = w
+        showBanglaPredictions()
+    }
+
+    /**
+     * Ends the Bangla word in progress with [choice] (default: the word shown) and then [sep].
+     * Returns the word put in, or null if no word was in progress.
+     */
+    private fun finishBangla(choice: String? = null, sep: String = ""): String? {
+        if (romanBuf.isEmpty()) return null
+        val roman = romanBuf.toString()
+        val word = choice ?: shownBn
+        val wasFirst = bnCands.firstOrNull()
+        showBangla(word)
+        romanBuf.setLength(0)
+        shownBn = ""
+        bnCands = emptyList()
+        if (!promptMode) currentInputConnection?.finishComposingText()
+        // A different spelling picked on purpose comes first for these letters next time.
+        if (choice != null && choice != roman && choice != wasFirst && !noLearning && !isPasswordField) {
+            Prefs.setBanglaPick(this, roman, choice)
+            phonetic?.setPicks(Prefs.banglaPicks(this))
+        }
+        if (sep.isNotEmpty()) rawCommit(sep)
+        return word
+    }
+
+    /** Next-word guesses after the Bangla word [bnContext]. */
+    private fun showBanglaPredictions() {
+        val prev = bnContext
+        val engine = phonetic
+        if (prev == null || engine == null || !suggestionsOn || !nextWordOn || !banglaTyping()) return hideSuggestions()
+        val guesses = engine.predict(prev)
+        if (guesses.isEmpty()) return hideSuggestions()
+        showWordSlots(guesses.map { w -> w to { pickBanglaPrediction(w) } }, highlightFirst = false)
+    }
+
+    private fun pickBanglaPrediction(word: String) {
+        if (romanBuf.isNotEmpty()) return
+        rawCommit("$word ")
+        lastKeyWasSpace = true
+        autoSpace = true
+        bnContext = word
+        showBanglaPredictions()
     }
 
     private fun learnWord(word: String) {
@@ -1599,6 +1842,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (stripHasWordContent) return
 
         val clip = if (aiReviewOpen()) null else freshClipText()
+        if (clip != null && clip == ideasFor) {
+            showReplyIdeas(clip)
+            return
+        }
         if (clip != null) {
             strip.removeAllViews()
             val singleLine = clip.replace('\n', ' ').trim()
@@ -1624,6 +1871,26 @@ class QuickTypeKeyboardService : InputMethodService() {
                 }
             })
             if (canQuickReply) {
+                strip.addView(TextView(this).apply {
+                    text = "Ideas"
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setTextColor(p.brandStart)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(dp(10), 0, dp(10), 0)
+                    contentDescription = "Suggest short replies"
+                    background = ThemePalette.selectableRounded(
+                        this@QuickTypeKeyboardService, fill = p.brandSoft, pressedFill = p.kbKeyPressed, radiusDp = 12f,
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, dp(26),
+                    ).apply { marginStart = dp(6) }
+                    setOnClickListener {
+                        performKeyHaptic(it)
+                        fetchReplyIdeas(clip)
+                    }
+                })
                 strip.addView(TextView(this).apply {
                     text = "✨ Reply"
                     gravity = Gravity.CENTER
@@ -1665,6 +1932,124 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         strip.removeAllViews()
         strip.visibility = if (suggestionsRowWanted()) View.VISIBLE else View.GONE
+    }
+
+    /** Asks the AI for 2-3 short replies to [clip]; they show in the suggestion row when they arrive. */
+    private fun fetchReplyIdeas(clip: String) {
+        if (isPasswordField) return setStatus("AI is off in password fields")
+        val req = aiRequest() ?: return setStatus("Add your API key in the QuickType app first")
+        val gen = ++ideasGen
+        ideasFor = clip
+        ideas = null
+        refreshIdleStrip()
+        Thread {
+            val result = runCatching { AiClient.replyIdeas(req, clip) }
+            main.post {
+                if (gen != ideasGen) return@post // dismissed, or asked again
+                result.onSuccess { list ->
+                    if (list.isEmpty()) {
+                        ideasFor = null
+                        setStatus("The AI returned no ideas")
+                    } else {
+                        ideas = list
+                        refreshIdleStrip()
+                    }
+                }.onFailure { e ->
+                    ideasFor = null
+                    setStatus("Error: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+        }.start()
+    }
+
+    /** Row 2 with reply ideas for [clip] (or "Thinking…" while they load), plus a close button. */
+    private fun showReplyIdeas(clip: String) {
+        val strip = suggestionStrip
+        val p = palette
+        strip.removeAllViews()
+        val list = ideas
+        if (list == null) {
+            strip.addView(TextView(this).apply {
+                text = "Thinking of replies…"
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTextColor(p.kbMutedText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            })
+        } else {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            list.forEachIndexed { i, idea ->
+                row.addView(TextView(this).apply {
+                    text = idea
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setTextColor(p.kbKeyText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setPadding(dp(12), 0, dp(12), 0)
+                    background = ThemePalette.selectableRounded(
+                        this@QuickTypeKeyboardService, fill = p.pillBg, pressedFill = p.kbKeyPressed, radiusDp = 12f,
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, dp(26),
+                    ).apply { if (i > 0) marginStart = dp(6) }
+                    setOnClickListener {
+                        performKeyHaptic(it)
+                        click(KeyKind.STANDARD)
+                        insertReplyIdea(clip, idea)
+                    }
+                })
+            }
+            strip.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                addView(row)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            })
+        }
+        strip.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(p.kbMutedText)
+            contentDescription = "Dismiss reply ideas"
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(4) }
+            setOnClickListener {
+                performKeyHaptic(it)
+                ideasGen++
+                ideasFor = null
+                dismissedClipText = clip
+                refreshIdleStrip()
+            }
+        })
+        strip.visibility = View.VISIBLE
+    }
+
+    /** Puts a tapped reply idea in at the cursor (Undo takes it out again). */
+    private fun insertReplyIdea(clip: String, idea: String) {
+        ideasFor = null
+        dismissedClipText = clip
+        if (romanBuf.isNotEmpty()) finishBangla()
+        if (currentWord.isNotEmpty()) noteWordKept(currentWord.toString())
+        resetWordTracking()
+        val before = currentInputConnection?.getTextBeforeCursor(1, 0)
+        val gap = if (!before.isNullOrEmpty() && !before[0].isWhitespace()) " " else ""
+        val inserted = "$gap$idea"
+        refreshSelection()
+        if (selStart >= 0) {
+            val at = minOf(selStart, selEnd)
+            replaceRange(at, maxOf(selStart, selEnd), inserted)
+            lastOriginal = ""
+            lastResult = Span(fieldKey(), at, inserted)
+            buildToolbar()
+        } else {
+            commit(inserted)
+        }
+        Prefs.recordRewrite(this, "Reply idea", clip, idea)
+        refreshIdleStrip()
     }
 
     /** A tapped suggestion replaces the word being typed and adds a space. */
@@ -1780,6 +2165,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             translation = AiClient.Target(
                 tp, Prefs.apiKey(this, tp), Prefs.translateModel(this, tp).ifBlank { Prefs.model(this, tp) },
             ),
+            script = Prefs.aiBanglaScript(this),
         )
     }
 
@@ -1953,6 +2339,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         val accepted = info.contentMimeTypes.orEmpty()
         fun accepts(mime: String) = accepted.any { ClipDescription.compareMimeTypes(mime, it) }
         val mime = StickerStore.mimeOf(file) ?: return
+        android.util.Log.i(StickerProvider.TAG, "send ${file.name} ($mime, ${file.length()} bytes) to ${info.packageName} accepts=${accepted.joinToString()}")
         if (accepted.isEmpty()) return setStatus("This app doesn't accept stickers or GIFs here")
         Thread {
             var send: java.io.File? = file
@@ -1973,10 +2360,14 @@ class QuickTypeKeyboardService : InputMethodService() {
             }
             main.post {
                 if (send == null) {
+                    android.util.Log.i(StickerProvider.TAG, "not sent: app doesn't take $mime")
                     setStatus(if (mime == "image/gif") "This app doesn't accept GIFs here" else "This app doesn't accept this sticker type")
                     return@post
                 }
-                val ic = currentInputConnection ?: return@post
+                val ic = currentInputConnection ?: run {
+                    android.util.Log.w(StickerProvider.TAG, "not sent: no input connection")
+                    return@post
+                }
                 val content = InputContentInfo(
                     StickerStore.uriFor(this, send),
                     ClipDescription(send.name, arrayOf(sendMime)),
@@ -1984,7 +2375,8 @@ class QuickTypeKeyboardService : InputMethodService() {
                 )
                 val ok = runCatching {
                     ic.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
-                }.getOrDefault(false)
+                }.onFailure { android.util.Log.w(StickerProvider.TAG, "commitContent threw", it) }.getOrDefault(false)
+                android.util.Log.i(StickerProvider.TAG, "commitContent ${send.name} as $sendMime -> ${if (ok) "accepted" else "REJECTED"}")
                 if (ok) Prefs.recordStickerUse(this, file.name)
                 setStatus(when {
                     !ok -> "Couldn't send it here"
@@ -2091,7 +2483,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         pendingRewrite = pending
         aiHeader.text = if (pending.insertable) "AI RESPONSE · ${pending.label.uppercase()}" else "TONE CHECK"
         aiText.text = pending.rewritten
-        aiInsertBtn.visibility = if (pending.insertable) View.VISIBLE else View.GONE
+        showInsertOrSoften(pending)
         updateAiTranslationControls(pending, streaming = false)
         setPanelButtonsEnabled(true)
         hideMediaPanel()
@@ -2108,13 +2500,26 @@ class QuickTypeKeyboardService : InputMethodService() {
         pendingRewrite = null
         aiHeader.text = if (partial.insertable) "AI RESPONSE · ${partial.label.uppercase()} · WRITING…" else "TONE CHECK…"
         aiText.text = partial.rewritten
-        aiInsertBtn.visibility = if (partial.insertable) View.VISIBLE else View.GONE
+        showInsertOrSoften(partial)
         updateAiTranslationControls(partial, streaming = true)
         setPanelButtonsEnabled(false)
         if (aiPanel.visibility != View.VISIBLE) {
             hideMediaPanel()
             aiPanel.visibility = View.VISIBLE
             hideSuggestions() // no word taps while the review card is open
+        }
+    }
+
+    /** The main card button: Insert for a rewrite, Soften for a tone check (which has nothing to insert). */
+    private fun showInsertOrSoften(pending: PendingRewrite) {
+        aiInsertBtn.visibility = View.VISIBLE
+        aiInsertText.text = if (pending.insertable) "Insert" else "Soften"
+        if (pending.insertable) {
+            aiInsertIcon.setImageResource(R.drawable.ic_arrow_up)
+            aiInsertIcon.clearColorFilter()
+        } else {
+            aiInsertIcon.setImageResource(R.drawable.ic_sparkles)
+            aiInsertIcon.setColorFilter(getColor(R.color.on_brand)) // orange icon on the orange button
         }
     }
 
@@ -2211,7 +2616,11 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun insertPendingRewrite() {
         val pending = pendingRewrite ?: return // still writing
-        if (!pending.insertable) return dismissAiPanel()
+        if (!pending.insertable) {
+            // Tone check: rewrite the same text so it lands more gently, for review as usual.
+            dismissAiPanel()
+            return rewrite(null, pending.barText, custom = SOFTEN)
+        }
         if (pending.source.field != fieldKey()) {
             dismissAiPanel()
             return setStatus("You left the text field - rewrite discarded")
@@ -2847,7 +3256,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private companion object {
         const val MAX_CHARS = 10_000
         /** Characters that end a word (and trigger autocorrect). */
-        const val WORD_SEPARATORS = " .,?!;:)\""
+        const val WORD_SEPARATORS = " .,?!;:)\"।"
         const val REPEAT_DELAY_MS = 400L
         const val REPEAT_INTERVAL_MS = 50L
         const val DOUBLE_TAP_MS = 300L
@@ -2855,6 +3264,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         const val LEARN_AFTER = 5
         private const val MAX_RECOVER_WORD = 30
         private const val RECENT_CLIP_MS = 120_000L
+        /** The tone card's Soften button. */
+        private val SOFTEN = CustomPrompt(
+            "Softer",
+            "Make it softer and kinder so it can't come across as harsh, rude or cold," +
+                " while keeping what it says and staying natural (not overly sweet or formal).",
+        )
         /** Reply answers only a message copied this recently (15 minutes). */
         private const val REPLY_CLIP_MS = 15 * 60_000L
         private const val STATUS_AUTO_CLEAR_MS = 2_600L
@@ -2875,5 +3290,6 @@ class QuickTypeKeyboardService : InputMethodService() {
             'z' to listOf("ž", "ź", "ż"),
         )
         val PERIOD_ALTERNATES = listOf("?", "!", ",", "'", "\"", "-", ":", ";", "…")
+        val BANGLA_PERIOD_ALTERNATES = listOf(".", "?", "!", ",", "'", "\"", "-", ":", ";", "৳")
     }
 }

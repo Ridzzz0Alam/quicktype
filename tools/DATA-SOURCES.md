@@ -10,8 +10,13 @@ repository; fetch them into one folder and pass it to the script.
 | FrequencyWords, `en_50k.txt` (OpenSubtitles 2018), by Hermit Dave | How common each English word is | https://github.com/hermitdave/FrequencyWords | data CC BY-SA 4.0 |
 | Tatoeba English sentences (`eng_sentences.tsv.bz2`) | English next-word guesses | https://tatoeba.org/en/downloads | CC BY 2.0 FR |
 | Dakshina dataset v1.0, Bengali (`bn/lexicons`, `bn/romanized`), Google Research | Banglish words and next words | https://github.com/google-research-datasets/dakshina | CC BY-SA 4.0 |
+| Dakshina dataset v1.0, Bengali (`bn/lexicons`, `bn/native_script_wikipedia`) | Phonetic Bangla spellings and Bangla next words (`tools/build_bangla.py`) | same | CC BY-SA 4.0 |
 
 The everyday chat Banglish words and phrases listed in `build_wordlists.py` were written for this app.
 
-`dict_en.txt` scores, `next_en.txt`, `dict_banglish.txt` and `next_banglish.txt` are derived from
+`tools/build_bangla.py` builds `bn_translit.txt` and `next_bn.txt`; its everyday chat words were
+written for this app.
+
+`dict_en.txt` scores, `next_en.txt`, `dict_banglish.txt`, `next_banglish.txt`, `bn_translit.txt`
+and `next_bn.txt` are derived from
 the CC BY-SA 4.0 and CC BY 2.0 FR data above, and are shared under CC BY-SA 4.0.

@@ -60,6 +60,7 @@ object Prefs {
     private const val MAX_CLIP_CHARS = 4000
     private const val MAX_RECENT_EMOJI = 32
     private const val MAX_STICKER_USES = 300
+    private const val MAX_BANGLA_PICKS = 500
     private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_APP_AWARE = "app_aware_tone"
@@ -155,6 +156,30 @@ object Prefs {
 
     fun setKeyStyle(ctx: Context, style: KeyStyle) =
         sp(ctx).edit().putString(KEY_STYLE, style.name).apply()
+
+    /** Show the globe key that switches between English and phonetic Bangla. */
+    fun banglaKey(ctx: Context): Boolean = sp(ctx).getBoolean("bangla_key", true)
+
+    fun setBanglaKey(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("bangla_key", on).apply()
+
+    /** True while the keyboard types Bangla (kept between fields and restarts). */
+    fun banglaMode(ctx: Context): Boolean = sp(ctx).getBoolean("bangla_mode", false)
+
+    fun setBanglaMode(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("bangla_mode", on).apply()
+
+    /** The Bangla word picked for each English-letter spelling, so it comes first next time. */
+    fun banglaPicks(ctx: Context): Map<String, String> = runCatching {
+        val o = JSONObject(sp(ctx).getString("bangla_picks", null) ?: return emptyMap())
+        o.keys().asSequence().associateWith { o.getString(it) }
+    }.getOrDefault(emptyMap())
+
+    fun setBanglaPick(ctx: Context, roman: String, word: String) {
+        val picks = LinkedHashMap(banglaPicks(ctx))
+        picks.remove(roman)
+        picks[roman] = word
+        while (picks.size > MAX_BANGLA_PICKS) picks.remove(picks.keys.first())
+        sp(ctx).edit().putString("bangla_picks", JSONObject(picks as Map<*, *>).toString()).apply()
+    }
 
     fun doubleSpacePeriod(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_DOUBLE_SPACE, true)
 
@@ -265,6 +290,12 @@ object Prefs {
     fun appAwareTone(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_APP_AWARE, true)
 
     fun setAppAwareTone(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean(KEY_APP_AWARE, on).apply()
+
+    /** The script the AI writes Bangla in: match the user's text, Bengali script, or Banglish. */
+    fun aiBanglaScript(ctx: Context): BanglaScript = BanglaScript.of(sp(ctx).getString("ai_bangla_script", null))
+
+    fun setAiBanglaScript(ctx: Context, script: BanglaScript) =
+        sp(ctx).edit().putString("ai_bangla_script", script.key).apply()
 
     /** Dictation is cleaned up by the AI (fillers, punctuation, "no wait") before it goes in. */
     fun smartVoice(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SMART_VOICE, true)
