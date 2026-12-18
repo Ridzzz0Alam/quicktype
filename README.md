@@ -1,60 +1,323 @@
-# QuickType - AI rewrite keyboard for Android (starter)
+<div align="center">
 
-A personal Android keyboard with an AI toolbar on top:
-**✨ Polish · Formal · Friendly · Shorter · Fix typos · ↶ Undo**, plus a mic key for voice typing.
+# QuickType
 
-It rewrites the **selected text**, or the **whole text field** if nothing is selected, in any app.
+**An Android keyboard with an AI toolbar, offline autocorrect and phonetic Bangla, built with Kotlin.**
 
-## Build and install from Debian
+Type a rough message, tap ✨ Polish, and it comes back clear and correct. Check how a message sounds
+before you send it, get quick reply ideas for a message you copied, translate, dictate, and type
+Bangla on the normal keys. It works in any app.
 
-1. Install Android Studio (https://developer.android.com/studio, the Linux .tar.gz), unpack it and run `bin/studio.sh`.
-2. **File → Open** → pick this `QuickType` folder. Let it sync; it downloads Gradle, the Android SDK and plugins.
-   If it offers to upgrade the Android Gradle Plugin, accepting is fine.
-3. On your phone: **Settings → About phone → tap "Build number" 7 times** → then **Developer options → USB debugging: on**.
-4. Plug in the phone, press **▶ Run** in Android Studio.
+![Kotlin](https://img.shields.io/badge/Kotlin-Android%20SDK%20only-7F52FF?logo=kotlin&logoColor=white)
+![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-34A853?logo=android&logoColor=white)
+![Dependencies](https://img.shields.io/badge/dependencies-none-2563EB)
+![AI](https://img.shields.io/badge/AI-Ollama%20%C2%B7%20Claude%20%C2%B7%20Gemini%20%C2%B7%20GPT-FF7A2F)
+![Release](https://img.shields.io/github/v/release/Ridzzz0Alam/quicktype?color=FF7A2F)
 
-Command-line alternative (after Android Studio has installed the SDK once):
-```bash
-./gradlew assembleDebug
-adb install app/build/outputs/apk/debug/app-debug.apk
-```
+<img src="docs/screenshots/banner.png" alt="QuickType: Polish, Tone check, reply ideas and phonetic Bangla" width="100%" />
+
+**[Download the latest APK](https://github.com/Ridzzz0Alam/quicktype/releases/latest)**
+
+</div>
+
+---
+
+## Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Install](#install)
+- [Set up on the phone](#set-up-on-the-phone)
+- [Privacy and cost](#privacy-and-cost)
+- [Tech stack](#tech-stack)
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+- [Building from source](#building-from-source)
+- [Word data and credits](#word-data-and-credits)
+- [Limitations and roadmap](#limitations-and-roadmap)
+- [Author](#author)
+
+## Overview
+
+QuickType is a complete keyboard (an Android input method), not an add-on. It is written in Kotlin
+using only the Android SDK, with no third-party libraries. Typing, autocorrect, suggestions and
+phonetic Bangla all run on the phone. The AI features call the provider you choose with your own API
+key, and only when you tap an AI button.
+
+Highlights:
+
+- **AI toolbar:** Polish, Translate, Reply, Tone check, Formal, Friendly, Shorter, Fix typos,
+  Elaborate, Bullets, Emojify, Continue, plus your own buttons. Every result opens in a review card
+  first, and Undo puts your original text back.
+- **Reply ideas:** copy a message, tap **Ideas**, and pick one of three short replies.
+- **Tone check:** hear how a message comes across ("sounds blunt") and **Soften** it in one tap.
+- **Phonetic Bangla:** swipe the space bar, type `ami valo achi`, and get `আমি ভালো আছি`.
+- **Offline autocorrect and suggestions** for English and Banglish, including next-word guesses.
+- **Voice:** dictation with AI clean-up, and Voice translate (speak, then get the translation).
+- **Six AI providers:** Ollama Cloud (default), Anthropic, Gemini, GPT, OpenRouter and OpenCode.
+
+## Features
+
+### AI toolbar
+- One row of AI buttons above the keys, each with an emoji: ✨ Polish, 🌐 Translate,
+  🎙 Voice translate, 💬 Reply, 🎭 Tone check, then your own buttons, then 👔 Formal, 😊 Friendly,
+  ✂️ Shorter, ✏️ Fix typos, 📝 Elaborate, 📃 Bullets, 🎉 Emojify and ✍️ Continue.
+- Rewrites the **selected text**, or the **whole text box** when nothing is selected.
+- The answer **streams** into a review card. You can **Insert** it, **Retry**, or close it. **Undo**
+  then restores what you had.
+- **✨ Ask:** type any request ("make this funny", "write a birthday message") and the AI follows it.
+- **Your AI buttons:** make one-tap buttons with your own instructions in the app.
+- **Match the app:** rewrites read like a chat message in WhatsApp, an email in Gmail and a crisp
+  note in Slack. Only the app's package name is used to decide this.
+- **Writing persona:** describe yourself once ("engineer, concise, friendly") to set the tone of
+  every answer.
+
+### Reply and tone
+- **Reply:** copy a message in any chat, tap 💬 Reply, and get a reply in your language. If you've
+  started a draft, it is improved into the reply and never translated. It only answers messages
+  copied in the last 15 minutes.
+- **Reply ideas:** a freshly copied message shows up above the keys with an **Ideas** chip. Tap it
+  for three short replies (a yes, a no and a question). Tap one to put it in.
+- **Tone check:** says in a sentence or two how your message will come across, with one tip if it
+  could land badly. **Soften** rewrites it so it lands more gently.
+
+### Translate and voice
+- **Translate** from the AI bar or the globe button under the keys: Bangla, Hungarian, Arabic,
+  German, Spanish and Finnish, with English too on the result card. Switch language right on the
+  card, and 🔊 reads it aloud.
+- Translate can use **its own provider, model and key**, for example Gemini for translation and
+  Ollama for everything else.
+- **Voice translate** (hold the globe, or tap 🎙): speak, then get the translation. Gemini, GPT and
+  OpenRouter receive the audio directly; the other providers use the phone's speech recognition first.
+- **Voice typing** with an animated listening orb. **Smart voice cleanup** removes "um", adds
+  punctuation and applies "Tuesday, no wait, Wednesday".
+
+### Phonetic Bangla
+- **Swipe the space bar** left or right to switch between English and Bangla. In Bangla mode the
+  space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
+- Type Banglish on the normal keys. The word shows in Bangla script as you type and goes in at a
+  space or punctuation mark. The suggestion row offers the English letters as typed, the best
+  spelling and another spelling.
+- Spellings come from what people actually typed for each word (the Dakshina dataset), plus spelling
+  rules for anything else. Capital letters pick sounds: T ট, D ড, N ণ, R ড়, Sh ষ, O ো, I ী, U ূ.
+- Bangla next-word guesses, learned from Bengali Wikipedia.
+- **Bangla in AI answers:** a setting for the script the AI writes Bangla in: match your text,
+  বাংলা, or Banglish.
+
+### Typing
+- **Autocorrect** fixes typos when you press space. Backspace right after it undoes the correction.
+- **Word suggestions** and **next-word guesses** ("how" gives to, many, much), in English and Banglish.
+  Common Banglish words like ami, valo and kemon are never "corrected" into English.
+- Learns your words: a word you keep after a correction, or type five times, is never corrected
+  again. **My dictionary** lets you view, add, edit or remove them.
+- **Fast typing:** every touch goes to the nearest key, several fingers are tracked at once, and
+  overlapping (rolling) taps all count.
+- Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
+- **Text shortcuts:** type `;` plus a shortcut, then space, to expand it.
+- **One-handed mode** (left or right), adjustable **keyboard height** and **key letter size**, a
+  letter pop-up on key press, and an optional number row.
+
+### Emoji, clipboard, stickers and GIFs
+- Emoji panel with categories and recently used emoji.
+- **Clipboard history** of your last 25 copied texts, kept only on the phone. Recently copied text
+  is offered as a one-tap paste. Text that looks like a password or key is never shown.
+- **Stickers and GIFs:** import images or a whole folder (for example WhatsApp Stickers), with a
+  "Most used" view. Animated stickers go to WhatsApp as real animated stickers.
+
+### Look and sound
+- **Light and dark themes**, or follow the phone.
+- Three **key styles**: Default, Mechanical and Backlit.
+- Seven **key sounds** (Classic, iPhone, Soft, Mechanical, Clicky, Razer, Silent), all synthesised in
+  code, with a volume slider. Optional haptic feedback with adjustable strength.
+
+## Screenshots
+
+> Taken on a OnePlus 7 (Android 12) in QuickType's own "Try your keyboard" box, with sample text.
+
+### The keyboard
+
+| Typing and suggestions | ✨ Polish | 🎭 Tone check | Soften |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/typing.png" width="200" /> | <img src="docs/screenshots/polish.png" width="200" /> | <img src="docs/screenshots/tone-check.png" width="200" /> | <img src="docs/screenshots/soften.png" width="200" /> |
+
+| Copied message | Reply ideas | Phonetic Bangla | Emoji |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/copied-message.png" width="200" /> | <img src="docs/screenshots/reply-ideas.png" width="200" /> | <img src="docs/screenshots/bangla.png" width="200" /> | <img src="docs/screenshots/emoji.png" width="200" /> |
+
+| Translate: pick a language | Translate: result | Light theme |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/translate-languages.png" width="200" /> | <img src="docs/screenshots/translate.png" width="200" /> | <img src="docs/screenshots/keyboard-light.png" width="200" /> |
+
+### The app
+
+| Home (dark) | Home (light) | AI provider | AI behaviour |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/home.png" width="200" /> | <img src="docs/screenshots/home-light.png" width="200" /> | <img src="docs/screenshots/ai-provider.png" width="200" /> | <img src="docs/screenshots/ai-behavior.png" width="200" /> |
+
+| Keyboard settings | Sounds and key style |
+|:---:|:---:|
+| <img src="docs/screenshots/keyboard-settings.png" width="200" /> | <img src="docs/screenshots/key-style.png" width="200" /> |
+
+## Install
+
+1. Download `QuickType-v1.0.apk` from the
+   [latest release](https://github.com/Ridzzz0Alam/quicktype/releases/latest) on your phone.
+2. Open it and allow your browser or file manager to install apps when Android asks.
+3. Open **QuickType** and follow the setup steps below.
+
+The APK is signed with a debug key, so Play Protect may warn about an unknown app. Updates install
+over the top as long as they come from this repository's releases.
 
 ## Set up on the phone
 
-Open the **QuickType** app and follow the steps on screen:
-1. Enable the keyboard (Android will show a warning that keyboards can see what you type - that's normal).
-2. Switch to it.
-3. Pick a provider: **Ollama Cloud** (default; key from https://ollama.com/settings/keys, tap **Models** to choose an
-   open-source model) or **Anthropic** (key from https://console.anthropic.com). Optionally describe yourself
-   (e.g. "junior developer writing to clients") so rewrites match your style. Tap **Save AI Settings**.
-4. Optional: allow the microphone for voice typing.
-5. Try it in the test box.
+The QuickType app walks you through it:
 
-## Where things are
+1. **Enable QuickType** in Android's keyboard settings. Android warns that a keyboard can see what you
+   type; that warning appears for every keyboard.
+2. **Switch** to QuickType as your active keyboard.
+3. **Allow the microphone** if you want voice typing (optional).
+4. Open **AI Intelligence**, pick a provider and paste your API key:
 
-| File | What it does |
+   | Provider | Get a key | Notes |
+   |---|---|---|
+   | Ollama Cloud (default) | [ollama.com/settings/keys](https://ollama.com/settings/keys) | Open models; tap **Model** to choose one |
+   | Anthropic | [console.anthropic.com](https://console.anthropic.com) | Claude models |
+   | Gemini | [aistudio.google.com](https://aistudio.google.com/apikey) | Strong multilingual; good for Translate |
+   | GPT | [platform.openai.com](https://platform.openai.com/api-keys) | OpenAI models |
+   | OpenRouter | [openrouter.ai](https://openrouter.ai/keys) | Hundreds of models behind one key |
+   | OpenCode | [opencode.ai](https://opencode.ai) | Open models |
+
+5. Optionally describe yourself under **Writing persona**, then tap **Save AI Settings**.
+6. Try it in the **Try your keyboard** box.
+
+Under the keys, the **gear** opens settings, the **globe** translates (hold it for voice translate)
+and the **arrow** hides the keyboard.
+
+## Privacy and cost
+
+- **Nothing leaves the phone until you tap an AI button.** Typing, autocorrect, suggestions,
+  phonetic Bangla and the clipboard history all run on the phone.
+- When you tap an AI button, only the text it works on (the selection or the text box, and for Reply
+  or Ideas the copied message) is sent to **your** chosen provider, using **your** key.
+- **AI is off in password fields.** Autocorrect and suggestions stay off in password, email and
+  web-address fields, and copied text that looks like a password is never offered.
+- API keys are stored on the phone in the app's private storage. That is fine for a personal app;
+  if you share the app widely, move the AI calls to a small server of your own.
+- **Cost:** each tap is one API call to your provider, billed to your key.
+
+## Tech stack
+
+| Area | Choice |
 |---|---|
-| `.../ThemePalette.kt` | **All colours** (light + dark palettes) and key/button drawables. |
-| `.../QuickTypeKeyboardService.kt` | The keyboard: keys, toolbar, AI review panel, rewrite + undo, voice |
-| `.../KeyTouchLayout.kt` | Touch handling for the keys (nearest-key, multi-touch, rolling) - keeps fast typing reliable |
-| `.../KeySounds.kt` | Key sounds (Classic, iPhone, Soft, Mechanical, Clicky, Razer), synthesised in code |
-| `.../VoiceOrbView.kt` | The voice-input animation |
-| `.../AiClient.kt` | AI calls (Ollama Cloud / Anthropic) and the rewrite styles (`RewriteStyle`) - add your own buttons here |
-| `.../SettingsActivity.kt` | The app's home/setup screen and Keyboard Settings sheet |
-| `.../Prefs.kt` | Saved settings (provider, API keys, model, "about you", sounds, theme, stats) |
-| `.../WordEngine.kt` | Offline autocorrect and word suggestions |
-| `app/src/main/assets/dict_en.txt` | English word list for autocorrect (rebuild with `tools/build_dictionary.py`) |
+| Language | Kotlin (Android Gradle Plugin built-in Kotlin support) |
+| UI | Android Views built in code, plus a few XML layouts; no Compose, no AppCompat |
+| Keyboard | `InputMethodService` with a custom touch layer (`KeyTouchLayout`) |
+| Networking | `HttpURLConnection`, streamed responses, `org.json` |
+| Audio | `SoundPool` with WAV files synthesised in code; `AudioRecord` for voice translate |
+| Speech | Android `SpeechRecognizer` and `TextToSpeech` |
+| Storage | `SharedPreferences`; stickers in app storage, shared through a `ContentProvider` |
+| Word data | Plain text assets built by Python scripts in `tools/` |
+| Build | Gradle 9.9 (Kotlin DSL), Android Gradle Plugin 9.5.3 |
+| Platform | `minSdk 26`, `targetSdk 35`, `compileSdk 35` |
+| Dependencies | None beyond the Android SDK |
 
-## Notes
+## How it works
 
-- **Privacy:** text is only sent to the AI when you tap a toolbar button. AI buttons are disabled in password fields.
-- **API key on the phone** is fine for a personal, unpublished app. If you ever share it, move the API call to your own small server.
-- **Cost:** each tap is one API call to your chosen provider.
-- **Autocorrect and suggestions** run fully on the phone; typed words are never sent anywhere. Both can be
-  turned off in Keyboard Settings, and they stay off in password, email and web-address fields.
+```
+ Key taps ──> KeyTouchLayout ──> QuickTypeKeyboardService ──> the app's text box
+                                   │
+                                   ├── WordEngine (autocorrect, suggestions, next words)   offline
+                                   ├── BanglaPhonetic (Banglish to Bangla script)          offline
+                                   │
+                                   └── AI button ──> AiClient ──> your provider (streams back)
+                                                           │
+                                                review card: Insert / Retry / Soften, then Undo
+```
 
-## Credits
+- **Fast typing.** `KeyTouchLayout` takes every touch for the key area. Each touch goes to the
+  nearest key, fingers are tracked separately, and a new finger landing types the previous key at
+  once. Key handling never waits on disk or the network.
+- **Autocorrect.** `WordEngine` ranks candidates by edit distance, how common the word is and the
+  word before it. Banglish words are recognised so they are never turned into English.
+- **Phonetic Bangla.** `BanglaPhonetic` looks up each typed Banglish word in a table of real
+  spellings (`bn_translit.txt`). For anything else it falls back to spelling rules. A spelling you
+  pick is remembered and offered first next time.
+- **AI calls.** `AiClient` builds a prompt from the button's instruction, your persona, the app
+  type and the Bangla script setting. It sends the prompt to Ollama's API, Anthropic's Messages API
+  or an OpenAI-compatible endpoint (GPT, Gemini, OpenRouter, OpenCode) and streams the answer back.
+  Reasoning in `<think>` tags is hidden.
+- **Safe inserts.** The review card remembers exactly which text was rewritten and where. If you
+  leave the field or the text changes while the AI is writing, the result is discarded instead of
+  overwriting the wrong text.
 
-- The English word list is built from [SCOWL](http://wordlist.aspell.net/) (Copyright 2000-2018 Kevin
-  Atkinson and others), used under its permissive license; the full notice is in
-  `app/src/main/assets/SCOWL-LICENSE.txt`.
+## Project structure
+
+```
+app/src/main/java/com/example/quicktype/
+├── QuickTypeKeyboardService.kt   The keyboard: keys, AI bar, suggestion row, review card, voice
+├── KeyTouchLayout.kt             Touch handling: nearest key, multi-touch, rolling taps, space swipe
+├── WordEngine.kt                 Offline autocorrect, suggestions and next-word guesses
+├── BanglaPhonetic.kt             Banglish to Bangla script, plus spelling rules
+├── AiClient.kt                   AI providers, rewrite styles, Reply, ideas, tone check, translate
+├── LiveTranslate.kt              Voice translate: recording and languages
+├── MediaPanel.kt                 Emoji, clipboard, stickers and GIFs panel
+├── StickerStore.kt / StickerProvider.kt / StickerImportActivity.kt   Sticker storage and sharing
+├── KeySounds.kt                  Key sounds synthesised in code
+├── VoiceOrbView.kt               Voice listening animation
+├── KeyStylePreviewView.kt        Key style previews in settings
+├── ThemePalette.kt               Light and dark palettes and drawables
+├── SettingsActivity.kt           The app: setup, AI settings, keyboard settings
+├── Prefs.kt                      Settings and stats
+└── EmojiData.kt                  Emoji categories
+
+app/src/main/assets/              Word lists, next-word pairs, Bangla spellings
+tools/                            Scripts that build the word data (see DATA-SOURCES.md)
+docs/screenshots/                 README images
+```
+
+## Building from source
+
+Requirements: Android Studio (or the Android SDK command-line tools) and JDK 17.
+
+```bash
+git clone https://github.com/Ridzzz0Alam/quicktype.git
+cd quicktype
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+To rebuild the word data, download the sources listed in
+[`tools/DATA-SOURCES.md`](tools/DATA-SOURCES.md) into one folder, then run:
+
+```bash
+python3 tools/build_dictionary.py           # English word list (SCOWL)
+python3 tools/build_wordlists.py DATA_DIR   # word scores, next words, Banglish
+python3 tools/build_bangla.py DATA_DIR      # phonetic Bangla spellings and Bangla next words
+```
+
+## Word data and credits
+
+- English words from [SCOWL](http://wordlist.aspell.net/) (Copyright 2000-2018 Kevin Atkinson and
+  others), under its permissive licence; the notice is in `app/src/main/assets/SCOWL-LICENSE.txt`.
+- Word frequencies from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave
+  (CC BY-SA 4.0).
+- English next-word pairs from [Tatoeba](https://tatoeba.org/) sentences (CC BY 2.0 FR).
+- Banglish and Bangla data from the [Dakshina dataset](https://github.com/google-research-datasets/dakshina)
+  by Google Research (CC BY-SA 4.0).
+- The derived word files in `app/src/main/assets/` are shared under CC BY-SA 4.0. Details are in
+  [`tools/DATA-SOURCES.md`](tools/DATA-SOURCES.md).
+- Key sounds and icons are original: the sounds are synthesised in code and the icons are drawn as
+  vectors for this app.
+
+## Limitations and roadmap
+
+- The APK is debug-signed and not on the Play Store.
+- API keys live on the phone; there is no server in between.
+- GPT, OpenRouter and OpenCode are supported but less tested than Ollama, Anthropic and Gemini.
+- Ideas being considered: swipe (glide) typing, Bangla digits (০১২৩), long-press numbers on the top
+  row, a cursor trackpad, emoji and sticker search in Banglish, and a floating keyboard.
+
+## Author
+
+Made by **[Ridzzz0Alam](https://github.com/Ridzzz0Alam)**.

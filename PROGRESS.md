@@ -1,7 +1,9 @@
 # QuickType progress
 
-Last updated: 2026-12-13. Both phones run the latest `main` (stickers: Most used and
-moving stickers in WhatsApp; new app icon; Reply keeps your language; Bangla first in Translate).
+Last updated: 2026-12-18. **v1.0 released** (GitHub release `v1.0`, APK attached): phonetic Bangla,
+space-bar language swipe, bottom bar (settings, translate, hide keyboard), reply ideas, Soften on the
+tone check, "Bangla in AI answers", toolbar emoji, sticker send logging, and a new README with
+screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the release APK.
 
 ## What the keyboard does now
 
@@ -31,6 +33,19 @@ moving stickers in WhatsApp; new app icon; Reply keeps your language; Bangla fir
   into English. After a Banglish word, Banglish words are suggested and corrected first
   ("kemon" -> acho / achen / aso).
 - The word before helps choose a correction.
+
+**Phonetic Bangla** (`BanglaPhonetic.kt`, offline)
+- Swipe the space bar left or right (a quick flick) to switch English <-> Bangla (remembered;
+  setting: Keyboard Settings -> "Bangla on the space bar"). Hold space a moment, then slide, to
+  move the cursor. The bar under the keys has a settings gear and a Translate globe (tap:
+  pick a language, hold: voice translate) on the left, and a hide-keyboard
+  arrow (bottom right). The space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
+- Type Banglish on the normal keys; the word shows in Bangla script while typing (underlined
+  composing text) and goes in at space or punctuation. Strip: as typed (English) | best | another.
+- Spellings come from `assets/bn_translit.txt` (Dakshina: what people really typed for each
+  word, plus hand-written chat words); spelling rules cover anything else. Capitals pick letters:
+  T ট, D ড, N ণ, R ড়, Sh ষ, O ো, I ী, U ূ. A spelling picked from the strip comes first next time.
+- Bangla next-word guesses from `assets/next_bn.txt` (Bengali Wikipedia word pairs).
 - Works in every text field except passwords, email and web addresses, including apps that ask
   for no suggestions.
 - My dictionary (settings): view, add, edit or remove single words, with Undo.
@@ -39,11 +54,21 @@ moving stickers in WhatsApp; new app icon; Reply keeps your language; Bangla fir
 
 **AI** (`AiClient.kt`, your own API key, stored on the phone)
 - Toolbar: Polish, Formal, Friendly, Shorter, Fix typos, Undo, Reply, Translate, plus custom buttons.
+- Every toolbar button has an emoji; Tone check sits right after Reply. Settings is the gear
+  under the keys (the AI bar no longer has a Settings item).
 - Providers: Ollama Cloud (default), Anthropic, Gemini, GPT, OpenRouter, OpenCode.
 - Replies stream into the review panel as they arrive.
 - Translate can use its own provider, model and key.
 - Reply writes in the language of your draft (never translates it) and only answers a message
   copied in the last 15 minutes. Translate lists Bangla first, then Hungarian.
+- Reply ideas: a fresh copied message shows an "Ideas" chip in the suggestion
+  row; tapping it asks the AI for 3 short replies, shown as chips (scroll sideways). Tapping
+  one puts it in at the cursor (Undo removes it). Only runs on tap.
+- Tone check card has a Soften button (in place of Insert) that rewrites the
+  text softer, for review as usual.
+- AI settings -> "Bangla in AI answers": Match my text (default) / বাংলা /
+  Banglish. Added to every prompt (rewrites, Reply, ideas, prompt bar, tone check); Banglish
+  also makes Translate to Bangla answer in English letters.
 - Voice translate (`LiveTranslate.kt`): speak, tap the orb, and the recording is translated.
   Gemini, GPT and OpenRouter get the audio directly; other providers use the phone's speech
   recognition first. Pick the language before, during or after; 🔊 reads the result aloud.
@@ -73,6 +98,51 @@ moving stickers in WhatsApp; new app icon; Reply keeps your language; Bangla fir
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
+9. Stickers sometimes say "cannot share" in WhatsApp and Instagram, then work again later.
+   Probably not the files (159 of the OnePlus's 200 meet WhatsApp's sticker rules). Guesses: the
+   OnePlus freezes the keyboard while the app reads the sticker, or the read permission is taken
+   back too early. Logging added: `adb logcat -s QTSticker` right after a failure
+   shows the send, the app's accepted types and every read of the sticker. 41 files do break
+   WhatsApp's rules (10 still ones over 100 KB, 8 not 512x512); fix idea: re-encode still ones
+   to 512x512 WebP under 100 KB, send animated rule-breakers as a normal image.
+10. Phonetic Bangla: tested in the try box on the OnePlus (typing, ।, backspace,
+    suggestions, next words, switching back). Not yet tried in chat apps or on the S23.
+11. Bottom bar: settings gear + Translate globe (tap: languages, hold: voice
+    translate) bottom left, hide-keyboard arrow
+    bottom right, comma key back in row 4. Language is switched by swiping the space bar.
+    Installed but not looked at on screen yet.
+
+## Feature ideas (2026-12-18; 9-11 done in v1.0)
+
+Recommended first: 8 and 3 (quick, daily use); 1 is the big project.
+
+**Typing**
+1. Swipe (glide) typing, using the English and Banglish word lists.
+2. Bangla digits (০১২৩) in Bangla mode, with a setting for ১২৩ or 123.
+3. Hold a top-row letter for its number (1-0), small hint in the key corner.
+4. Swipe left from backspace to delete whole words, with a short Undo.
+5. Cursor/selection trackpad: hold space; Shift + slide selects.
+
+**Bangla**
+6. Spelling help card for T ট, Sh ষ, R ড়, ^ ঁ ...
+7. Search emoji and stickers in Banglish ("hashi", "valobasa").
+8. Convert typed or selected Banglish into Bangla script with one tap (offline, BanglaPhonetic).
+
+**AI**
+9. Reply ideas in the suggestion row for a freshly copied message (2-3 short taps). BUILT (v1.0), tested in the try box.
+10. Tone check on demand ("sounds harsh", make it softer). BUILT (v1.0, Soften button), tested in the try box.
+11. A setting so AI rewrites come back in Bangla script or Banglish to match the user. BUILT (v1.0), tested in the try box.
+
+**Comfort**
+12. Floating keyboard (detach and drag), handy on the S23.
+13. Own background image or key colours for themes.
+14. Incognito button: no learning and no clipboard history for a while.
+15. Typing stats: words per minute, words this week, corrections made.
+
+**Stickers**
+16. Sticker search by the user's own tags.
+17. Make a sticker from a photo (crop to 512x512 WebP WhatsApp accepts), and auto-fix stickers
+    that break WhatsApp's size rules (ties in with item 9 above).
 
 ## How to
 
@@ -91,6 +161,7 @@ signed with this computer's debug key, so it updates the installed app and keeps
 ```bash
 python3 tools/build_dictionary.py          # English words from SCOWL
 python3 tools/build_wordlists.py DATA_DIR  # scores, next words, Banglish
+python3 tools/build_bangla.py DATA_DIR     # phonetic Bangla spellings and Bangla next words
 ```
 
 `tools/DATA-SOURCES.md` lists what goes in `DATA_DIR`, where to download it, and the licences.
