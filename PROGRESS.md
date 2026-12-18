@@ -98,6 +98,11 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
+8b. (2026-12-18, end of day) Install v1.0 on the S23: wireless adb could not reach it, so copy
+    `~/Desktop/apk/QuickType-v1.0.apk` over, or re-pair adb. Then try the space-bar swipe and
+    reply ideas in real chat apps, and tune the swipe distance / cursor hold time if needed.
+8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
+8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.
 9. Stickers sometimes say "cannot share" in WhatsApp and Instagram, then work again later.
    Probably not the files (159 of the OnePlus's 200 meet WhatsApp's sticker rules). Guesses: the
    OnePlus freezes the keyboard while the app reads the sticker, or the read permission is taken
