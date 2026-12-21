@@ -129,8 +129,14 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var lastKeyWasSpace = false
     private val promptBuffer = StringBuilder()
 
-    // Autocorrect & word suggestions (all offline, see WordEngine)
-    private var words: WordEngine? = null
+    // Autocorrect & word suggestions (all offline, see WordEngine), one engine per word list:
+    // English (with Banglish) and each other language, loaded the first time it's typed.
+    private val engines = HashMap<String, WordEngine>()
+    private val words: WordEngine?
+        get() {
+            val code = if (lang == KeyboardLanguage.ENGLISH || lang == KeyboardLanguage.BANGLA) "en" else lang.code
+            return engines.getOrPut(code) { WordEngine(this, code).also { it.setLearned(Prefs.learnedWords(this)) } }
+        }
     private lateinit var suggestionStrip: LinearLayout
     /** True while the suggestion strip is displaying active word / prediction / shortcut slots. */
     private var stripHasWordContent = false
@@ -203,8 +209,10 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     // Phonetic Bangla: letters collect in romanBuf; the field shows its Bangla (shownBn) as
     // composing text until space, punctuation or a tapped suggestion ends the word.
-    private var bangla = false
-    private var banglaKeyOn = true
+    /** The language the letter keys type now; the globe goes through [languageCycle]. */
+    private var lang = KeyboardLanguage.ENGLISH
+    private var languageCycle = listOf(KeyboardLanguage.ENGLISH)
+    private val bangla: Boolean get() = lang == KeyboardLanguage.BANGLA
     private var phonetic: BanglaPhonetic? = null
     private val romanBuf = StringBuilder()
     private var shownBn = ""
@@ -287,7 +295,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         sounds = KeySounds(this)
-        words = WordEngine(this)
+        engines["en"] = WordEngine(this, "en") // start loading the English words now
         speechAloud = SpeechAloud(this)
         clipboard?.addPrimaryClipChangedListener(clipListener)
     }
@@ -315,8 +323,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnKbTranslate.setOnClickListener {
             performKeyHaptic(it)
             click(KeyKind.STANDARD)
-            if (!banglaKeyOn) return@setOnClickListener setStatus("Only English is on: add a language in Keyboard Settings")
-            toggleBangla()
+            if (languageCycle.size < 2) return@setOnClickListener setStatus("Only English is on: add a language in Keyboard Settings")
+            nextLanguage()
         }
         btnKbTranslate.setOnLongClickListener {
             performKeyHaptic(it)
@@ -563,14 +571,14 @@ class QuickTypeKeyboardService : InputMethodService() {
         autocorrectOn = Prefs.autocorrect(this)
         suggestionsOn = Prefs.wordSuggestions(this)
         nextWordOn = Prefs.nextWordSuggestions(this)
-        words?.setLearned(Prefs.learnedWords(this))
+        Prefs.learnedWords(this).let { learned -> engines.values.forEach { it.setLearned(learned) } }
         customPrompts = Prefs.customPrompts(this)
         snippets = Prefs.snippets(this).associate { it.key to it.text }
         heightPercent = Prefs.keyboardHeight(this)
         labelScale = Prefs.keyLabelSize(this) / 100f
         oneHanded = Prefs.oneHanded(this)
-        banglaKeyOn = Prefs.banglaKey(this)
-        bangla = banglaKeyOn && Prefs.banglaMode(this)
+        languageCycle = Prefs.languageCycle(this)
+        lang = Prefs.currentLanguage(this)
         if (bangla) ensurePhonetic()
 
         if (!::rootView.isInitialized) return
@@ -840,13 +848,14 @@ class QuickTypeKeyboardService : InputMethodService() {
         val rows = if (symbols) {
             listOf("1234567890", "@#$%&-+()/", "*\"':;!?")
         } else {
-            listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+            lang.rows
         }
 
         // Rows 1 and 2
         for (r in 0..1) {
             val row = newRow()
-            if (r == 1 && !symbols) row.setPadding(dp(16), 0, dp(16), 0)
+            // A shorter middle row sits indented, as on paper keyboards; a full one (ñ, ö ä) doesn't.
+            if (r == 1 && !symbols && rows[1].length < rows[0].length) row.setPadding(dp(16), 0, dp(16), 0)
             rows[r].forEach { c -> row.addView(charKey(c, keyH)) }
             keysContainer.addView(row)
         }
@@ -888,7 +897,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         row4.addView(makeTextKey(",", 1f, keyH) { commit(",") })
         val bnTyping = banglaTyping()
         row4.addView(makeTextKey(
-            if (bnTyping) KeyboardLanguage.BANGLA.spaceLabel else KeyboardLanguage.ENGLISH.spaceLabel, 3.4f, keyH, sound = KeyKind.SPACE,
+            if (lang == KeyboardLanguage.BANGLA && !bnTyping) KeyboardLanguage.ENGLISH.spaceLabel else lang.spaceLabel, 3.4f, keyH, sound = KeyKind.SPACE,
             onSlide = { steps -> moveCursor(steps) },
             slideNeedsHold = true,
         ) { typeSpace() }.apply {
@@ -899,7 +908,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (bnTyping) {
             row4.addView(makeTextKey("।", 1f, keyH, alternates = { BANGLA_PERIOD_ALTERNATES }) { commit("।") })
         } else {
-            row4.addView(makeTextKey(".", 1f, keyH, alternates = { PERIOD_ALTERNATES }) { commit(".") })
+            val marks = if (lang == KeyboardLanguage.SPANISH) SPANISH_PERIOD_ALTERNATES else PERIOD_ALTERNATES
+            row4.addView(makeTextKey(".", 1f, keyH, alternates = { marks }) { commit(".") })
         }
         row4.addView(makeIconKey(
             iconRes = R.drawable.ic_enter,
@@ -1644,19 +1654,24 @@ class QuickTypeKeyboardService : InputMethodService() {
             phonetic = it
         }
 
-    /** The globe in the bottom bar is orange while Bangla is on. */
+    /** The globe in the bottom bar is orange while a language other than English is on. */
     private fun tintGlobe() {
         if (!::btnKbTranslate.isInitialized) return
         val p = palette
-        btnKbTranslate.setColorFilter(if (bangla) p.brandStart else p.kbKeyText)
-        btnKbTranslate.contentDescription = if (bangla) "Switch to English" else "Switch to Bangla"
+        btnKbTranslate.setColorFilter(if (lang != KeyboardLanguage.ENGLISH) p.brandStart else p.kbKeyText)
+        btnKbTranslate.contentDescription = "Switch to " + languageAfter(lang).label
     }
 
-    /** Tapping the globe: English <-> Bangla. */
-    private fun toggleBangla() {
+    private fun languageAfter(current: KeyboardLanguage): KeyboardLanguage {
+        val i = languageCycle.indexOf(current)
+        return languageCycle[(i + 1) % languageCycle.size]
+    }
+
+    /** Tapping the globe: the next language that is on (English, Bangla, German...). */
+    private fun nextLanguage() {
         resetWordTracking()
-        bangla = !bangla
-        Prefs.setBanglaMode(this, bangla)
+        lang = languageAfter(lang)
+        Prefs.setCurrentLanguage(this, lang)
         if (bangla) ensurePhonetic()
         tintGlobe()
         if (shift != Shift.LOCKED) setShift(Shift.OFF)
@@ -1784,7 +1799,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun learnWord(word: String) {
         if (noLearning || isPasswordField || word.isBlank()) return
         Prefs.addLearnedWord(this, word)
-        words?.setLearned(Prefs.learnedWords(this))
+        Prefs.learnedWords(this).let { learned -> engines.values.forEach { it.setLearned(learned) } }
     }
 
     /** Works out suggestions for the current word on a background thread, then shows them. */
@@ -3861,6 +3876,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         val PERIOD_ALTERNATES = listOf("?", "!", ",", "'", "\"", "-", ":", ";", "…")
         val NUMPAD_DASH_ALTERNATES = listOf("+", "*", "/", "#", "(", ")", "=")
         val NUMPAD_DOT_ALTERNATES = listOf(":", "%", "$", "৳", "@")
+        val SPANISH_PERIOD_ALTERNATES = listOf("?", "!", "¿", "¡", ",", "'", "\"", "-", ":", ";", "…")
         val BANGLA_PERIOD_ALTERNATES = listOf(".", "?", "!", ",", "'", "\"", "-", ":", ";", "৳")
     }
 }

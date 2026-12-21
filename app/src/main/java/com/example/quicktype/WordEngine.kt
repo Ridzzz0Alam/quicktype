@@ -6,7 +6,8 @@ import java.util.concurrent.ConcurrentSkipListSet
 
 /**
  * Offline autocorrect, word suggestions and next-word guesses, for English and for Banglish
- * (Bangla written in English letters).
+ * (Bangla written in English letters). An engine made for another [language] ("de", "es") uses
+ * that language's dict_<code>.txt and next_<code>.txt instead (tools/build_european.py).
  *
  * Word lists (built by tools/build_dictionary.py and tools/build_wordlists.py):
  * - assets/dict_en.txt, assets/dict_banglish.txt: "word<TAB>score" per line, sorted by the
@@ -22,7 +23,7 @@ import java.util.concurrent.ConcurrentSkipListSet
  * [analyze] can take a few milliseconds (more with [deep]), so the keyboard calls it on a
  * background thread while typing and only does the quick version on the UI thread at space.
  */
-class WordEngine(context: Context) {
+class WordEngine(context: Context, private val language: String = "en") {
 
     /** What the keyboard shows and does for one typed word. */
     class Result(
@@ -69,6 +70,23 @@ class WordEngine(context: Context) {
 
     private val appContext = context.applicationContext
 
+    /** English also knows Banglish; another language ("de", "es") has only its own words in [en]. */
+    private val english = language == "en"
+
+    /** Letters besides a-z this language's words use, tried when fixing typos. */
+    private val extraLetters: CharArray = when (language) {
+        "de" -> charArrayOf('ä', 'ö', 'ü', 'ß')
+        "es" -> charArrayOf('á', 'é', 'í', 'ó', 'ú', 'ü', 'ñ')
+        else -> CharArray(0)
+    }
+
+    /** Neighbouring keys on this language's layout (German swaps y and z). */
+    private val nearTable: Array<BooleanArray> =
+        if (language == "de") buildNear(listOf("qwertzuiop", "asdfghjkl", "yxcvbnm")) else NEAR
+
+    private fun near(a: Char, b: Char): Boolean =
+        a in 'a'..'z' && b in 'a'..'z' && nearTable[a - 'a'][b - 'a']
+
     @Volatile private var en = Lexicon()
     @Volatile private var bn = Lexicon()
     @Volatile private var nextEn = NextTable()
@@ -84,6 +102,14 @@ class WordEngine(context: Context) {
     }
 
     private fun load() {
+        if (!english) {
+            runCatching {
+                en = readLexicon("dict_$language.txt")
+                ready = true
+            }
+            runCatching { nextEn = readNext("next_$language.txt") }
+            return
+        }
         runCatching {
             en = readLexicon(DICT_EN)
             ready = true // English first: autocorrect works while the rest loads
@@ -203,7 +229,7 @@ class WordEngine(context: Context) {
         val completions = completions(key, ctx)
 
         var autocorrect: String? = null
-        val split = SPLITS[key]
+        val split = if (english) SPLITS[key] else null
         if (split != null && !allCaps && !mixedCase && !learned.contains(key)) {
             autocorrect = applyCase(typed, split)
         } else if (!allCaps && !mixedCase && !learned.contains(key)) {
@@ -369,23 +395,27 @@ class WordEngine(context: Context) {
         val chars = w.toCharArray()
         for (i in 0 until n) {
             val orig = w[i]
-            for (c in 'a'..'z') {
+            for (k in 0 until 26 + extraLetters.size) {
+                val c = if (k < 26) 'a' + k else extraLetters[k - 26]
                 if (c == orig) continue
                 var cost = when {
+                    // A missing accent or umlaut ("fur" for "für", "manana" for "mañana"): very likely.
+                    plainLetter(c) == plainLetter(orig) -> ACCENT_COST
                     near(orig, c) -> 110
                     isVowel(orig) && isVowel(c) -> 170
                     else -> 250
                 }
-                if (i == 0) cost += FIRST_LETTER_PENALTY
+                if (i == 0 && cost != ACCENT_COST) cost += FIRST_LETTER_PENALTY
                 if (cost > maxCost) continue
                 chars[i] = c
                 emit(String(chars), cost)
             }
             chars[i] = orig
         }
-        val apostrophe = '\'' !in w
+        val apostrophe = english && '\'' !in w
         for (i in 0..n) {
-            for (c in 'a'..'z') {
+            for (k in 0 until 26 + extraLetters.size) {
+                val c = if (k < 26) 'a' + k else extraLetters[k - 26]
                 var cost = if ((i > 0 && w[i - 1] == c) || (i < n && w[i] == c)) 110 else 170
                 if (i == 0) cost += FIRST_LETTER_PENALTY
                 if (cost <= maxCost) emit(w.substring(0, i) + c + w.substring(i), cost)
@@ -422,7 +452,21 @@ class WordEngine(context: Context) {
         private const val MIN_CAPITALIZE_SCORE = 380
         private const val AMBIGUOUS_MARGIN = 150
 
-        private fun isVowel(c: Char) = c in "aeiouy"
+        /** A missing accent costs about as little as a missing apostrophe in English. */
+        private const val ACCENT_COST = 40
+
+        private fun isVowel(c: Char) = plainLetter(c) in "aeiouy"
+
+        /** The letter without its accent or umlaut: á -> a, ö -> o, ñ -> n. */
+        private fun plainLetter(c: Char): Char = when (c) {
+            'á', 'à', 'â', 'ä' -> 'a'
+            'é', 'è', 'ê' -> 'e'
+            'í', 'ì', 'î' -> 'i'
+            'ó', 'ò', 'ô', 'ö' -> 'o'
+            'ú', 'ù', 'û', 'ü' -> 'u'
+            'ñ' -> 'n'
+            else -> c
+        }
 
         /** Two words typed as one. */
         private val SPLITS = mapOf(
@@ -431,13 +475,13 @@ class WordEngine(context: Context) {
             "atleast" to "at least", "eachother" to "each other", "noone" to "no one",
         )
 
-        private val NEAR = Array(26) { BooleanArray(26) }
+        private val NEAR = buildNear(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"))
 
-        init {
-            val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+        private fun buildNear(rows: List<String>): Array<BooleanArray> {
+            val near = Array(26) { BooleanArray(26) }
             fun link(a: Char, b: Char) {
-                NEAR[a - 'a'][b - 'a'] = true
-                NEAR[b - 'a'][a - 'a'] = true
+                near[a - 'a'][b - 'a'] = true
+                near[b - 'a'][a - 'a'] = true
             }
             rows.forEachIndexed { r, row ->
                 row.forEachIndexed { j, c ->
@@ -450,11 +494,8 @@ class WordEngine(context: Context) {
                     }
                 }
             }
+            return near
         }
-
-        /** True if [a] and [b] are next to each other on the QWERTY layout. */
-        fun near(a: Char, b: Char): Boolean =
-            a in 'a'..'z' && b in 'a'..'z' && NEAR[a - 'a'][b - 'a']
 
         /** Matches the typed word's capitals: "Teh" -> "The", "TEH" -> "THE", "i" -> "I". */
         fun applyCase(typed: String, word: String): String = when {

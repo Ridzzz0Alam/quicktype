@@ -71,9 +71,18 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
 - Big phone-style grid (1-9, 0, - , . delete, enter). Opens by itself in number, phone and date
   fields; hold `123` to open it anywhere, `ABC` goes back. Hold - for + * / # ( ) =, hold . for : % $ ৳ @.
 
+**German and Spanish** (2026-12-21, `KeyboardLanguage` in Prefs.kt, `WordEngine(context, "de")`)
+- Turned on in Keyboard Settings -> Languages; the globe then goes English -> Bangla -> German ->
+  Spanish (only the ones that are on) and remembers the last one. German is QWERTZ with ü ö ä keys
+  (hold s for ß); Spanish has ñ (hold a vowel for á é í ó ú; hold . for ¿ ¡). The space bar shows
+  Deutsch / Español.
+- Each has its own word list (about 49,000 words from FrequencyWords, next words and capitals from
+  Tatoeba; `tools/build_european.py`). Autocorrect adds missing accents ("fur" -> "für",
+  "manana" -> "mañana") and German noun capitals ("haus" -> "Haus").
+
 **Phonetic Bangla** (`BanglaPhonetic.kt`, offline)
 - Tap the globe under the keys to switch English <-> Bangla (remembered; the globe turns orange;
-  setting: Keyboard Settings -> Languages; `KeyboardLanguage` in Prefs.kt lists the languages, add German / Spanish there). The space bar no longer swipes; hold
+  setting: Keyboard Settings -> Languages; `KeyboardLanguage` in Prefs.kt lists the languages). The space bar no longer swipes; hold
   space a moment, then slide, to move the cursor. The bar under the keys has a settings gear and
   the globe (tap: Bangla, hold: pick a Translate language) on the left, and a hide-keyboard
   arrow (bottom right). The space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
@@ -151,8 +160,10 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
     hold drift). Still to try by the owner: save / fill / edit / delete a login with the fingerprint,
     a backup with passwords to Google Drive, and restoring it (passphrase) on the S23. Rotating the
     screen mid-backup is untested. Close the "QuickType test" tabs left in Chrome on the OnePlus.
-9c. Next languages: German and Spanish (add to `KeyboardLanguage`, plus a layout and word list each);
-    with 3+ languages, make the globe cycle through the ones turned on.
+9c. German and Spanish are built (layouts, word lists, globe cycles through the languages that
+    are on). Tested in the try box on the OnePlus ("ich fur das haus" -> "Ich für das Haus",
+    "manana tambien" -> "Mañana también", English still fine). German and Spanish are switched on
+    there. Not yet on the S23 or in chat apps.
 9d. Automatic Google Drive sync (OAuth + drive.appdata) only if manual Back up turns out to be a hassle.
 10. Phonetic Bangla: tested in the try box on the OnePlus (typing, ।, backspace,
     suggestions, next words, switching back). Not yet tried in chat apps or on the S23.

@@ -48,7 +48,7 @@ toolbar (Polish, Formal, Friendly, Shorter, Fix typos, Undo) and voice typing. R
 | `SettingsActivity.kt` | The app's home and setup screen, and the Keyboard Settings sheet |
 | `ThemePalette.kt` | Light and dark palettes, and drawables |
 | `Prefs.kt` | SharedPreferences settings and stats |
-| `WordEngine.kt` | Offline autocorrect, word suggestions and next-word guesses, English and Banglish (`assets/dict_*.txt`, `next_*.txt`, built by `tools/build_dictionary.py` and `tools/build_wordlists.py`; sources in `tools/DATA-SOURCES.md`) |
+| `WordEngine.kt` | Offline autocorrect, word suggestions and next-word guesses: English with Banglish, plus German and Spanish (`assets/dict_*.txt`, `next_*.txt`, built by `tools/build_dictionary.py`, `tools/build_wordlists.py` and `tools/build_european.py`; sources in `tools/DATA-SOURCES.md`) |
 | `BanglaPhonetic.kt` | Phonetic Bangla: Banglish typed on the QWERTY keys becomes Bangla script (`assets/bn_translit.txt`, `next_bn.txt`, built by `tools/build_bangla.py`), plus spelling rules for other words |
 
 ## Build and test

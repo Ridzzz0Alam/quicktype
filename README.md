@@ -53,7 +53,10 @@ Highlights:
 - **Reply ideas:** copy a message, tap **Ideas**, and pick one of three short replies.
 - **Tone check:** hear how a message comes across ("sounds blunt") and **Soften** it in one tap.
 - **Phonetic Bangla:** tap the globe under the keys, type `ami valo achi`, and get `আমি ভালো আছি`.
-- **Offline autocorrect and suggestions** for English and Banglish, including next-word guesses.
+- **German and Spanish:** turn them on in Keyboard Settings, then the globe switches to QWERTZ with
+  ü ö ä, or to the Spanish layout with ñ.
+- **Offline autocorrect and suggestions** for English, Banglish, German and Spanish, including
+  next-word guesses.
 - **Voice:** dictation with AI clean-up, and Voice translate (speak, then get the translation).
 - **Six AI providers:** Ollama Cloud (default), Anthropic, Gemini, GPT, OpenRouter and OpenCode.
 

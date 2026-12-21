@@ -39,11 +39,26 @@ data class SessionEntry(
  */
 /**
  * A language the keyboard can type, switched with the globe. English is always on.
- * To add one (German, Spanish...): add it here, then give it a layout and word list.
+ * To add one: add it here with its letter rows, plus assets dict_<code>.txt and next_<code>.txt
+ * (tools/build_european.py). Bangla is special: it types through BanglaPhonetic instead.
  */
-enum class KeyboardLanguage(val code: String, val label: String, val spaceLabel: String, val about: String) {
+enum class KeyboardLanguage(
+    val code: String,
+    val label: String,
+    val spaceLabel: String,
+    val about: String,
+    /** The three letter rows, top to bottom. */
+    val rows: List<String> = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"),
+) {
     ENGLISH("en", "English", "quicktype", "Always on"),
     BANGLA("bn", "Bangla", "বাংলা", "Type Banglish (ami valo achi), get বাংলা (আমি ভালো আছি)"),
+    GERMAN("de", "German", "Deutsch", "QWERTZ with ä ö ü, hold s for ß", listOf("qwertzuiopü", "asdfghjklöä", "yxcvbnm")),
+    SPANISH("es", "Spanish", "Español", "With ñ, hold a vowel for á é í ó ú", listOf("qwertyuiop", "asdfghjklñ", "zxcvbnm")),
+    ;
+
+    companion object {
+        fun of(code: String?): KeyboardLanguage = values().firstOrNull { it.code == code } ?: ENGLISH
+    }
 }
 
 object Prefs {
@@ -180,13 +195,25 @@ object Prefs {
         sp(ctx).edit().putStringSet("kb_languages", if (on) now + code else now - code).apply()
     }
 
-    /** Bangla is one of the keyboard languages. */
-    fun banglaKey(ctx: Context): Boolean = KeyboardLanguage.BANGLA.code in keyboardLanguages(ctx)
+    /** English plus the languages turned on, in the order the globe goes through them. */
+    fun languageCycle(ctx: Context): List<KeyboardLanguage> {
+        val on = keyboardLanguages(ctx)
+        return KeyboardLanguage.values().filter { it == KeyboardLanguage.ENGLISH || it.code in on }
+    }
 
-    /** True while the keyboard types Bangla (kept between fields and restarts). */
-    fun banglaMode(ctx: Context): Boolean = sp(ctx).getBoolean("bangla_mode", false)
+    /**
+     * The language the keyboard types now (kept between fields and restarts). Falls back to
+     * English when that language has been turned off. Older versions only kept "bangla_mode".
+     */
+    fun currentLanguage(ctx: Context): KeyboardLanguage {
+        val code = sp(ctx).getString("kb_current", null)
+            ?: if (sp(ctx).getBoolean("bangla_mode", false)) KeyboardLanguage.BANGLA.code else KeyboardLanguage.ENGLISH.code
+        return KeyboardLanguage.of(code).takeIf { it == KeyboardLanguage.ENGLISH || it.code in keyboardLanguages(ctx) }
+            ?: KeyboardLanguage.ENGLISH
+    }
 
-    fun setBanglaMode(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("bangla_mode", on).apply()
+    fun setCurrentLanguage(ctx: Context, lang: KeyboardLanguage) =
+        sp(ctx).edit().putString("kb_current", lang.code).apply()
 
     /** The Bangla word picked for each English-letter spelling, so it comes first next time. */
     fun banglaPicks(ctx: Context): Map<String, String> = runCatching {
