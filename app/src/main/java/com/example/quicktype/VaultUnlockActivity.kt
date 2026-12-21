@@ -51,6 +51,7 @@ class VaultUnlockActivity : Activity() {
         true
     }
 
+    @android.annotation.TargetApi(29) // only called on Android 10 and up, see onCreate
     private fun showBiometricPrompt() {
         val builder = BiometricPrompt.Builder(this)
             .setTitle("Unlock your vault")
