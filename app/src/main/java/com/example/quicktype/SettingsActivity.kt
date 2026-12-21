@@ -1265,7 +1265,7 @@ class SettingsActivity : Activity() {
                 Prefs.save(this@SettingsActivity, selectedProvider, key, mdl, role)
                 drafts[selectedProvider] = key to mdl
                 refreshDashboard()
-                Toast.makeText(this@SettingsActivity, "Saved — using ${selectedProvider.label}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@SettingsActivity, "Saved. Using ${selectedProvider.label}", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
         }
