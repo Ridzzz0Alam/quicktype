@@ -150,8 +150,8 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
-8b. The S23 has 99104f9 (installed 2026-12-21). Still to try
-    there: reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
+8b. Both phones have 5b961f6 (installed 2026-12-21). Still to try
+    on the S23: reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
 8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
 8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.
 9. Stickers sometimes say "cannot share" in WhatsApp and Instagram, then work again later.
@@ -169,7 +169,12 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
 9c. German and Spanish are built (layouts, word lists, globe cycles through the languages that
     are on). Tested in the try box on the OnePlus ("ich fur das haus" -> "Ich für das Haus",
     "manana tambien" -> "Mañana también", English still fine). German and Spanish are switched on
-    there. Not yet on the S23 or in chat apps.
+    there. The S23 has them too, switched off; not yet tried there or in chat apps.
+9e. Voice beep: confirmed gone on the OnePlus only; check it on the S23. Muting the system stream
+    may also silence the ringtone for a second or so when dictation starts or stops.
+9f. AI Settings redesign: checked on the OnePlus (model lists, Test connection, closing while
+    loading). Not tried: changing the provider or key during a test, and the sheet on the S23.
+    README screenshots of the old AI screen may need retaking.
 9d. Automatic Google Drive sync (OAuth + drive.appdata) only if manual Back up turns out to be a hassle.
 10. Phonetic Bangla: tested in the try box on the OnePlus (typing, ।, backspace,
     suggestions, next words, switching back). Not yet tried in chat apps or on the S23.
