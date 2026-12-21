@@ -129,6 +129,8 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
 - Setup steps (enable, switch, microphone), a try-it box, theme (System / Light / Dark).
 - The line under the QuickType title shows your settings: "provider · model", or
   "persona · provider" when a persona is set. It changes when you change them.
+- AI Settings sheet (redesigned 2026-12-21): Provider, Model, API key and Test connection, then
+  Translate, Writing style and Behavior. Everything saves at once; there is no Save button.
 - Sticker card with a Manage sheet; import images or a whole folder.
 
 ## Current setup on the phones
@@ -148,7 +150,7 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
-8b. The S23 has the latest build (14fb23f, installed 2026-12-21 after re-pairing adb). Still to try
+8b. The S23 has 99104f9 (installed 2026-12-21). Still to try
     there: reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
 8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
 8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.

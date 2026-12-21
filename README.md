@@ -73,7 +73,7 @@ Highlights:
 - **Your AI buttons:** make one-tap buttons with your own instructions in the app.
 - **Match the app:** rewrites read like a chat message in WhatsApp, an email in Gmail and a crisp
   note in Slack. Only the app's package name is used to decide this.
-- **Writing persona:** describe yourself once ("engineer, concise, friendly") to set the tone of
+- **About you:** describe yourself once ("engineer, concise, friendly") to set the tone of
   every answer.
 
 ### Reply and tone
@@ -185,7 +185,7 @@ The QuickType app walks you through it:
    type; that warning appears for every keyboard.
 2. **Switch** to QuickType as your active keyboard.
 3. **Allow the microphone** if you want voice typing (optional).
-4. Open **AI Intelligence**, pick a provider and paste your API key:
+4. Open **AI Settings**, pick a provider and paste your API key:
 
    | Provider | Get a key | Notes |
    |---|---|---|
@@ -196,7 +196,7 @@ The QuickType app walks you through it:
    | OpenRouter | [openrouter.ai](https://openrouter.ai/keys) | Hundreds of models behind one key |
    | OpenCode | [opencode.ai](https://opencode.ai) | Open models |
 
-5. Optionally describe yourself under **Writing persona**, then tap **Save AI Settings**.
+5. Optionally describe yourself under **About you**. Everything saves as you change it.
 6. Try it in the **Try your keyboard** box.
 
 Under the keys, the **gear** opens settings, the **globe** translates (hold it for voice translate)

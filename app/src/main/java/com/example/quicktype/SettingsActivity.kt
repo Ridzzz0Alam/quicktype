@@ -32,7 +32,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -70,16 +69,13 @@ class SettingsActivity : Activity() {
     // Appearance segmented bar
     private lateinit var themeSegment: LinearLayout
 
-    // AI Intelligence summary card
+    // AI summary card
     private lateinit var cardAi: View
     private lateinit var icAiCard: ImageView
     private lateinit var tvAiProvider: TextView
     private lateinit var tvAiModel: TextView
     private lateinit var tvAiStatus: TextView
     private lateinit var chevAi: ImageView
-    private lateinit var divAiCard: View
-    private lateinit var tvAiPersona: TextView
-    private lateinit var aiFeaturePills: LinearLayout
     private lateinit var testInput: EditText
 
     private var palette: AppPalette = ThemePalette.Light
@@ -215,9 +211,6 @@ class SettingsActivity : Activity() {
         tvAiModel = findViewById(R.id.tv_ai_model)
         tvAiStatus = findViewById(R.id.tv_ai_status)
         chevAi = findViewById(R.id.chev_ai)
-        divAiCard = findViewById(R.id.div_ai_card)
-        tvAiPersona = findViewById(R.id.tv_ai_persona)
-        aiFeaturePills = findViewById(R.id.ai_feature_pills)
         testInput = findViewById(R.id.edit_test)
         keepTryBoxAboveKeyboard()
         // Let the test box accept stickers/GIFs from the keyboard, so they can be tried here.
@@ -311,17 +304,15 @@ class SettingsActivity : Activity() {
         themeSegment.background = ThemePalette.roundedCard(this, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 22f)
         refreshThemeSegment()
 
-        // AI Intelligence summary card
+        // AI settings card
         cardAi.background = ThemePalette.selectableRounded(
             this, fill = p.cardBg, pressedFill = p.pillBg, stroke = p.cardBorder, radiusDp = 18f,
         )
-        icAiCard.background = ThemePalette.roundedCard(this, fill = p.brandSoft, radiusDp = 12f)
+        icAiCard.background = ThemePalette.roundedCard(this, fill = p.brandSoft, radiusDp = 11f)
         icAiCard.setColorFilter(p.brandStart)
         tvAiProvider.setTextColor(p.textPrimary)
         tvAiModel.setTextColor(p.textMuted)
         chevAi.setColorFilter(p.textMuted)
-        divAiCard.setBackgroundColor(p.divider)
-        tvAiPersona.setTextColor(p.textMuted)
         refreshAiCard()
 
         // Try-it card
@@ -346,77 +337,19 @@ class SettingsActivity : Activity() {
         val prov = Prefs.provider(this)
         val mdl = Prefs.model(this, prov)
         val hasKey = Prefs.apiKey(this, prov).isNotBlank()
-        val role = Prefs.role(this).trim()
 
-        tvAiProvider.text = prov.label
-        tvAiModel.text = mdl
+        tvAiProvider.text = "AI Settings"
+        tvAiModel.text = if (hasKey) "${prov.label} · $mdl" else "${prov.label} · No API key yet"
 
         if (hasKey) {
-            val readyFill = Color.parseColor(if (p.isDark) "#1A3324" else "#E6F6EC")
-            val readyText = Color.parseColor(if (p.isDark) "#4ADE80" else "#1E8E4E")
-            tvAiStatus.text = "● Ready"
-            tvAiStatus.setTextColor(readyText)
-            tvAiStatus.background = ThemePalette.roundedCard(this, fill = readyFill, radiusDp = 12f)
+            tvAiStatus.visibility = View.GONE
         } else {
+            tvAiStatus.visibility = View.VISIBLE
             tvAiStatus.text = "Add key"
             tvAiStatus.setTextColor(p.brandStart)
             tvAiStatus.background = ThemePalette.roundedCard(
                 this, fill = p.brandSoft, stroke = p.brandBorder, radiusDp = 12f,
             )
-        }
-
-        tvAiPersona.text = when {
-            role.isNotBlank() -> "Persona: $role"
-            !hasKey -> "Tap to add your API key, model & writing persona"
-            else -> "Tap to customize model, persona & AI tools"
-        }
-
-        aiFeaturePills.removeAllViews()
-        val pills = buildList {
-            add("Streaming")
-            val tp = Prefs.translateProvider(this@SettingsActivity)
-            if (tp != null && tp != prov) add("Translate · ${tp.label}")
-            if (Prefs.smartVoice(this@SettingsActivity)) add("Smart voice")
-            if (Prefs.appAwareTone(this@SettingsActivity)) add("Match app")
-            val script = Prefs.aiBanglaScript(this@SettingsActivity)
-            if (script != BanglaScript.AUTO) add("Bangla · ${script.label}")
-            val customCount = Prefs.customPrompts(this@SettingsActivity).size
-            if (customCount > 0) add("$customCount custom button${if (customCount == 1) "" else "s"}")
-        }
-        val views = pills.map { label ->
-            TextView(this).apply {
-                text = label
-                setTextColor(p.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 10f)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                maxLines = 1
-            }
-        }
-        // Wrap the pills onto a second row when they don't fit on one, instead of cutting one off.
-        aiFeaturePills.orientation = LinearLayout.VERTICAL
-        aiFeaturePills.post {
-            aiFeaturePills.removeAllViews()
-            val available = aiFeaturePills.width - aiFeaturePills.paddingLeft - aiFeaturePills.paddingRight
-            var row: LinearLayout? = null
-            var used = 0
-            views.forEach { v ->
-                v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-                val gap = if (row == null || row!!.childCount == 0) 0 else dp(6)
-                if (row == null || (available > 0 && used + gap + v.measuredWidth > available)) {
-                    row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    aiFeaturePills.addView(row, LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { if (aiFeaturePills.childCount > 0) topMargin = dp(6) })
-                    used = 0
-                }
-                val start = if (row!!.childCount == 0) 0 else dp(6)
-                row!!.addView(v, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { marginStart = start })
-                used += start + v.measuredWidth
-            }
         }
     }
 
@@ -491,13 +424,12 @@ class SettingsActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- AI Intelligence Bottom Sheet
+    // ---------------------------------------------------------------- AI Settings Bottom Sheet
 
     private fun showAiSettingsSheet() {
         val p = palette
         val dialog = createBottomSheetDialog()
         var selectedProvider = Prefs.provider(this)
-        val drafts = Provider.values().associateWith { Prefs.apiKey(this, it) to Prefs.model(this, it) }.toMutableMap()
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -506,7 +438,7 @@ class SettingsActivity : Activity() {
         }
         sheet.addView(dragHandle(p))
 
-        // Header
+        // Header, like the one in Keyboard Settings
         sheet.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_sparkles)
             setColorFilter(p.onBrand)
@@ -518,7 +450,7 @@ class SettingsActivity : Activity() {
             }
         })
         sheet.addView(TextView(this).apply {
-            text = "AI Intelligence"
+            text = "AI Settings"
             setTextColor(p.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             typeface = Typeface.DEFAULT_BOLD
@@ -528,7 +460,7 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(10) }
         })
         sheet.addView(TextView(this).apply {
-            text = "Model, API key & writing behavior"
+            text = "Provider, model and behavior"
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
@@ -546,256 +478,30 @@ class SettingsActivity : Activity() {
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }
+        fun cardContainer(padTopDp: Int = 4, padBottomDp: Int = 4) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            setPadding(dp(14), dp(padTopDp), dp(14), dp(padBottomDp))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
         fun applyFocusBorder(container: View, input: EditText) {
             fun style(focused: Boolean) {
                 container.background = ThemePalette.roundedCard(
                     this,
                     fill = p.inputBg,
                     stroke = if (focused) p.brandStart else p.cardBorder,
-                    radiusDp = 12f,
+                    radiusDp = 10f,
                     strokeDp = if (focused) 1.5f else 1f,
                 )
             }
             style(false)
             input.setOnFocusChangeListener { _, hasFocus -> style(hasFocus) }
         }
-
-        // 1. PROVIDER: a two-column grid of provider cards
-        sheet.addView(sheetSectionTitle("PROVIDER", p))
-        val providerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-
-        // Forward references for provider switching
-        lateinit var keyLabelView: TextView
-        lateinit var apiKeyInput: EditText
-        lateinit var ollamaModelRow: LinearLayout
-        lateinit var ollamaModelValue: TextView
-        lateinit var anthropicModelBox: LinearLayout
-        lateinit var anthropicModelInput: EditText
-        lateinit var testStatusText: TextView
-        var refreshTranslation: () -> Unit = {}
-
-        val providerCards = mutableListOf<Triple<Provider, LinearLayout, ImageView>>()
-        fun currentModelText(): String = if (selectedProvider.listsModels) {
-            ollamaModelValue.text.toString().trim()
-        } else {
-            anthropicModelInput.text.toString().trim()
-        }
-
-        fun refreshProviderCards() {
-            providerCards.forEach { (prov, card, check) ->
-                val active = prov == selectedProvider
-                card.background = ThemePalette.selectableRounded(
-                    this,
-                    fill = if (active) p.brandSoft else p.cardBg,
-                    pressedFill = p.pillBg,
-                    stroke = if (active) p.brandStart else p.cardBorder,
-                    radiusDp = 16f,
-                    strokeDp = if (active) 1.6f else 1f,
-                )
-                check.visibility = if (active) View.VISIBLE else View.INVISIBLE
-                val header = card.getChildAt(0) as LinearLayout
-                val titleTv = header.getChildAt(0) as TextView
-                titleTv.setTextColor(if (active) p.brandStart else p.textPrimary)
-            }
-        }
-
-        fun loadProviderFields(prov: Provider) {
-            val (savedKey, savedModel) = drafts[prov] ?: ("" to prov.defaultModel)
-            keyLabelView.text = "${prov.label} API key"
-            apiKeyInput.hint = prov.keyHint
-            apiKeyInput.setText(savedKey)
-            val m = savedModel.ifBlank { prov.defaultModel }
-            if (prov.listsModels) {
-                ollamaModelValue.text = m
-                ollamaModelRow.visibility = View.VISIBLE
-                anthropicModelBox.visibility = View.GONE
-            } else {
-                anthropicModelInput.setText(m)
-                ollamaModelRow.visibility = View.GONE
-                anthropicModelBox.visibility = View.VISIBLE
-            }
-            refreshTranslation()
-            testStatusText.visibility = View.GONE
-            refreshProviderCards()
-        }
-
-        val providerMeta = Provider.values().map { it to it.tagline }
-        var gridRow: LinearLayout? = null
-        providerMeta.forEachIndexed { idx, (prov, sub) ->
-            val checkIcon = ImageView(this).apply {
-                setImageResource(R.drawable.ic_check)
-                setColorFilter(p.brandStart)
-                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
-            }
-            val titleTv = TextView(this).apply {
-                text = prov.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                isClickable = true
-                isFocusable = true
-                setPadding(dp(14), dp(12), dp(12), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    if (idx % 2 == 1) marginStart = dp(10)
-                }
-                addView(LinearLayout(this@SettingsActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(titleTv)
-                    addView(checkIcon)
-                })
-                addView(TextView(this@SettingsActivity).apply {
-                    text = sub
-                    setTextColor(p.textMuted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { topMargin = dp(4) }
-                })
-                setOnClickListener {
-                    if (selectedProvider == prov) return@setOnClickListener
-                    drafts[selectedProvider] = apiKeyInput.text.toString() to currentModelText()
-                    selectedProvider = prov
-                    loadProviderFields(prov)
-                }
-            }
-            providerCards += Triple(prov, card, checkIcon)
-            if (idx % 2 == 0) {
-                gridRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { if (idx > 0) topMargin = dp(10) }
-                }
-                providerRow.addView(gridRow)
-            }
-            gridRow!!.addView(card)
-        }
-        sheet.addView(providerRow)
-
-        // 2. CONNECTION: Model selector + API Key (with show/hide + paste) + Test & Save
-        sheet.addView(sheetSectionTitle("CONNECTION", p).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(20) }
-        })
-        val connCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
-            setPadding(dp(14), dp(12), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-
-        // Tappable model row: picks from the provider's model list
-        ollamaModelValue = TextView(this).apply {
-            setTextColor(p.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(12); marginEnd = dp(4)
-            }
-        }
-        ollamaModelRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isClickable = true
-            isFocusable = true
-            background = ThemePalette.selectableRounded(
-                this@SettingsActivity, fill = p.inputBg, pressedFill = p.pillBg, stroke = p.cardBorder, radiusDp = 12f,
-            )
-            setPadding(dp(14), dp(12), dp(10), dp(12))
-            addView(TextView(this@SettingsActivity).apply {
-                text = "Model"
-                setTextColor(p.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                typeface = Typeface.DEFAULT_BOLD
-            })
-            addView(ollamaModelValue)
-            addView(ImageView(this@SettingsActivity).apply {
-                setImageResource(R.drawable.ic_chevron_right)
-                setColorFilter(p.textMuted)
-                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
-            })
-            setOnClickListener { rowView ->
-                rowView.isEnabled = false
-                val prev = ollamaModelValue.text.toString()
-                ollamaModelValue.text = "Loading…"
-                val prov = selectedProvider
-                val key = apiKeyInput.text.toString()
-                Thread {
-                    val result = runCatching { AiClient.listModels(prov, key) }
-                    runOnUiThread {
-                        rowView.isEnabled = true
-                        ollamaModelValue.text = prev
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        result.onSuccess { names ->
-                            if (names.isEmpty()) {
-                                Toast.makeText(this@SettingsActivity, "No models found", Toast.LENGTH_SHORT).show()
-                                return@onSuccess
-                            }
-                            showModelPickerSheet(names, prev, title = "${prov.label} models") { picked ->
-                                ollamaModelValue.text = picked
-                                drafts[prov] = apiKeyInput.text.toString() to picked
-                            }
-                        }.onFailure { e ->
-                            Toast.makeText(this@SettingsActivity, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }.start()
-            }
-        }
-        connCard.addView(ollamaModelRow)
-
-        // Anthropic editable model input
-        anthropicModelInput = EditText(this).apply {
-            isSingleLine = true
-            background = null
-            setTextColor(p.textPrimary)
-            setHintTextColor(p.textMuted)
-            hint = Provider.ANTHROPIC.defaultModel
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(14), dp(11), dp(14), dp(11))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        anthropicModelBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(this@SettingsActivity).apply {
-                text = "Claude model"
-                setTextColor(p.textMuted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = dp(6) }
-            })
-            val inputFrame = LinearLayout(this@SettingsActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(anthropicModelInput)
-            }
-            applyFocusBorder(inputFrame, anthropicModelInput)
-            addView(inputFrame)
-        }
-        connCard.addView(anthropicModelBox)
-
-        // TRANSLATE: Translate can use its own provider, key and model (built here, shown after CONNECTION).
         fun valueText() = TextView(this).apply {
-            setTextColor(p.brandStart)
+            setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.END
@@ -803,22 +509,19 @@ class SettingsActivity : Activity() {
                 marginStart = dp(12); marginEnd = dp(4)
             }
         }
-        fun navRow(label: String, value: TextView, topMarginDp: Int) = LinearLayout(this).apply {
+        fun flatRow(label: String, value: TextView, onClick: (View) -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
             background = ThemePalette.selectableRounded(
-                this@SettingsActivity, fill = p.inputBg, pressedFill = p.pillBg, stroke = p.cardBorder, radiusDp = 12f,
+                this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 10f,
             )
-            setPadding(dp(14), dp(12), dp(10), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(topMarginDp) }
+            setPadding(0, dp(13), 0, dp(13))
             addView(TextView(this@SettingsActivity).apply {
                 text = label
                 setTextColor(p.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.DEFAULT_BOLD
             })
             addView(value)
@@ -827,106 +530,290 @@ class SettingsActivity : Activity() {
                 setColorFilter(p.textMuted)
                 layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
             })
+            setOnClickListener(onClick)
         }
-        val translateCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
-            setPadding(dp(14), dp(12), dp(14), dp(14))
+        fun buildKeyField(
+            labelView: TextView,
+            onChanged: (String) -> Unit,
+            isLoading: () -> Boolean,
+        ): Pair<LinearLayout, EditText> {
+            var visible = false
+            val input = EditText(this).apply {
+                isSingleLine = true
+                background = null
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setTextColor(p.textPrimary)
+                setHintTextColor(p.textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(dp(12), dp(10), dp(4), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun afterTextChanged(e: Editable?) {
+                        if (!isLoading()) onChanged(e?.toString().orEmpty())
+                    }
+                })
+            }
+            val eye = ImageView(this).apply {
+                setImageResource(R.drawable.ic_eye)
+                setColorFilter(p.textMuted)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = ThemePalette.softCircle(Color.TRANSPARENT, p.pillBg)
+                contentDescription = "Show or hide API key"
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                setOnClickListener {
+                    visible = !visible
+                    val sel = input.selectionEnd.coerceAtLeast(0)
+                    input.inputType = InputType.TYPE_CLASS_TEXT or
+                        if (visible) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    input.setSelection(sel.coerceAtMost(input.text.length))
+                    setImageResource(if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye)
+                }
+            }
+            val paste = TextView(this).apply {
+                text = "Paste"
+                setTextColor(p.brandStart)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = ThemePalette.selectableRounded(
+                    this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 8f,
+                )
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = dp(4) }
+                setOnClickListener {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                        ?.coerceToText(this@SettingsActivity)?.toString()?.trim()
+                    if (!clip.isNullOrEmpty()) {
+                        input.setText(clip)
+                        input.setSelection(clip.length)
+                    } else {
+                        Toast.makeText(this@SettingsActivity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val frame = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(input)
+                addView(eye)
+                addView(paste)
+            }
+            applyFocusBorder(frame, input)
+            val block = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(10), 0, dp(12))
+                addView(labelView)
+                addView(frame)
+            }
+            return block to input
+        }
+
+        // 1. MODEL: Provider, Model, API key, Test connection (all instant-save)
+        sheet.addView(sheetSectionTitle("MODEL", p))
+        val modelCard = cardContainer()
+
+        val providerValue = valueText()
+        val modelValue = valueText()
+        val testStatusText = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.END
+            maxLines = 2
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(12)
+            }
+        }
+
+        var loadingMainKey = false
+        val mainKeyLabel = TextView(this).apply {
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
         }
+        var refreshTranslation: () -> Unit = {}
+        val (mainKeyBlock, apiKeyInput) = buildKeyField(
+            labelView = mainKeyLabel,
+            onChanged = { key ->
+                Prefs.setApiKey(this, selectedProvider, key)
+                testStatusText.visibility = View.GONE // the last test was for the old key
+            },
+            isLoading = { loadingMainKey },
+        )
+
+        fun refreshModelFields() {
+            providerValue.text = selectedProvider.label
+            modelValue.text = Prefs.model(this, selectedProvider)
+            mainKeyLabel.text = "${selectedProvider.label} API key"
+            apiKeyInput.hint = selectedProvider.keyHint
+            loadingMainKey = true
+            apiKeyInput.setText(Prefs.apiKey(this, selectedProvider))
+            loadingMainKey = false
+            testStatusText.visibility = View.GONE
+            refreshTranslation()
+        }
+
+        // Opening any picker cancels a model list still loading, so its picker can't pop up on top.
+        var listRequest = 0
+        modelCard.addView(flatRow("Provider", providerValue) {
+            listRequest++
+            val options = Provider.values().map { it.label }
+            showModelPickerSheet(
+                options, selectedProvider.label,
+                title = "AI Provider",
+                subtitle = "Choose where requests are sent",
+                allowCustom = false,
+            ) { picked ->
+                val prov = Provider.values().firstOrNull { it.label == picked } ?: return@showModelPickerSheet
+                selectedProvider = prov
+                Prefs.setProvider(this, prov)
+                refreshModelFields()
+            }
+        })
+        modelCard.addView(divider())
+        modelCard.addView(flatRow("Model", modelValue) { rowView ->
+            val request = ++listRequest
+            val prov = selectedProvider
+            val current = Prefs.model(this, prov)
+            if (!prov.listsModels) {
+                showModelPickerSheet(CLAUDE_MODELS, current, title = "${prov.label} models") { picked ->
+                    Prefs.setModel(this, prov, picked)
+                    modelValue.text = Prefs.model(this, prov)
+                    testStatusText.visibility = View.GONE
+                    refreshTranslation()
+                }
+                return@flatRow
+            }
+            rowView.isEnabled = false
+            modelValue.text = "Loading…"
+            val key = Prefs.apiKey(this, prov)
+            Thread {
+                val result = runCatching { AiClient.listModels(prov, key) }
+                runOnUiThread {
+                    rowView.isEnabled = true
+                    modelValue.text = Prefs.model(this@SettingsActivity, selectedProvider)
+                    if (isFinishing || isDestroyed || !dialog.isShowing) return@runOnUiThread
+                    if (request != listRequest) return@runOnUiThread
+                    result.onSuccess { names ->
+                        if (names.isEmpty()) {
+                            Toast.makeText(this@SettingsActivity, "No models found", Toast.LENGTH_SHORT).show()
+                            return@onSuccess
+                        }
+                        showModelPickerSheet(names, current, title = "${prov.label} models") { picked ->
+                            Prefs.setModel(this@SettingsActivity, prov, picked)
+                            modelValue.text = Prefs.model(this@SettingsActivity, prov)
+                            testStatusText.visibility = View.GONE
+                            refreshTranslation() // Translate may show this model as its default
+                        }
+                    }.onFailure { e ->
+                        Toast.makeText(this@SettingsActivity, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+        })
+        modelCard.addView(divider())
+        modelCard.addView(mainKeyBlock)
+        modelCard.addView(divider())
+        val testLabel = TextView(this).apply {
+            text = "Test connection"
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        modelCard.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 10f,
+            )
+            setPadding(0, dp(13), 0, dp(13))
+            addView(testLabel)
+            addView(testStatusText)
+            setOnClickListener { row ->
+                val prov = selectedProvider
+                val key = Prefs.apiKey(this@SettingsActivity, prov).trim()
+                val mdl = Prefs.model(this@SettingsActivity, prov)
+                if (key.isEmpty()) {
+                    testStatusText.text = "Paste an API key first"
+                    testStatusText.setTextColor(p.brandStart)
+                    testStatusText.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                row.isEnabled = false
+                testStatusText.text = "Checking…"
+                testStatusText.setTextColor(p.textMuted)
+                testStatusText.visibility = View.VISIBLE
+                val started = android.os.SystemClock.elapsedRealtime()
+                Thread {
+                    val res = runCatching {
+                        AiClient.rewrite(AiClient.Request(prov, key, mdl, ""), RewriteStyle.FIX, "hello")
+                    }
+                    val ms = android.os.SystemClock.elapsedRealtime() - started
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        row.isEnabled = true
+                        // The provider, model or key changed during the test: the answer is for the old one.
+                        if (prov != selectedProvider || mdl != Prefs.model(this@SettingsActivity, prov) ||
+                            key != Prefs.apiKey(this@SettingsActivity, prov)
+                        ) {
+                            testStatusText.visibility = View.GONE
+                            return@runOnUiThread
+                        }
+                        res.onSuccess {
+                            val okColor = Color.parseColor(if (p.isDark) "#4ADE80" else "#1E8E4E")
+                            testStatusText.text = "Connected · ${ms} ms"
+                            testStatusText.setTextColor(okColor)
+                        }.onFailure { e ->
+                            testStatusText.text = e.message ?: e.javaClass.simpleName
+                            testStatusText.setTextColor(p.brandStart)
+                        }
+                    }
+                }.start()
+            }
+        })
+        sheet.addView(modelCard)
+
+        // 2. TRANSLATE: optional separate provider/model
+        sheet.addView(sheetSectionTitle("TRANSLATE", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(20) }
+        })
+        val translateCard = cardContainer()
         val tProviderValue = valueText()
         val tModelValue = valueText()
-        /** The provider Translate uses right now: its own choice, or the card picked above. */
         fun translateTarget(): Provider = Prefs.translateProvider(this) ?: selectedProvider
         fun translateUsesMain(): Boolean = Prefs.translateProvider(this).let { it == null || it == selectedProvider }
-        /** First option in the model list: blank translate model, i.e. the provider's usual model. */
         fun defaultModelOption(): String = if (translateUsesMain()) SAME_AS_MAIN_MODEL
             else "$DEFAULT_PREFIX (${Prefs.model(this, translateTarget())})"
 
+        var loadingTKey = false
         val tKeyLabel = TextView(this).apply {
-            setTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(12); bottomMargin = dp(6) }
-        }
-        var loadingKey = false
-        val tKeyInput = EditText(this).apply {
-            isSingleLine = true
-            background = null
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setTextColor(p.textPrimary)
-            setHintTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(14), dp(11), dp(6), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(e: android.text.Editable?) {
-                    if (loadingKey) return
-                    val tp = Prefs.translateProvider(this@SettingsActivity) ?: return
-                    val key = e?.toString().orEmpty().trim()
-                    // Saved straight away; keep the provider card's draft in step so Save can't undo it.
-                    Prefs.setApiKey(this@SettingsActivity, tp, key)
-                    drafts[tp] = key to (drafts[tp]?.second ?: Prefs.model(this@SettingsActivity, tp))
-                }
-            })
-        }
-        val tPaste = TextView(this).apply {
-            text = "Paste"
-            setTextColor(p.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.DEFAULT_BOLD
-            background = ThemePalette.selectableRounded(
-                this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 8f,
-            )
-            setPadding(dp(10), dp(6), dp(10), dp(6))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(6) }
-            setOnClickListener {
-                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-                    ?.coerceToText(this@SettingsActivity)?.toString()?.trim()
-                if (!clip.isNullOrEmpty()) {
-                    tKeyInput.setText(clip)
-                    tKeyInput.setSelection(clip.length)
-                } else {
-                    Toast.makeText(this@SettingsActivity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                }
-            }
+            ).apply { bottomMargin = dp(8) }
         }
-        var tKeyVisible = false
-        val tEyeBtn = ImageView(this).apply {
-            setImageResource(R.drawable.ic_eye)
-            setColorFilter(p.textMuted)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = ThemePalette.softCircle(Color.TRANSPARENT, p.pillBg)
-            contentDescription = "Show or hide Translate API key"
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-            setOnClickListener {
-                tKeyVisible = !tKeyVisible
-                val sel = tKeyInput.selectionEnd.coerceAtLeast(0)
-                tKeyInput.inputType = if (tKeyVisible) {
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                } else {
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                }
-                tKeyInput.setSelection(sel.coerceAtMost(tKeyInput.text.length))
-                setImageResource(if (tKeyVisible) R.drawable.ic_eye_off else R.drawable.ic_eye)
-            }
-        }
-        val tKeyFrame = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(tKeyInput)
-            addView(tEyeBtn)
-            addView(tPaste)
-        }
-        applyFocusBorder(tKeyFrame, tKeyInput)
+        val (tKeyBlock, tKeyInput) = buildKeyField(
+            labelView = tKeyLabel,
+            onChanged = { key ->
+                val tp = Prefs.translateProvider(this) ?: return@buildKeyField
+                Prefs.setApiKey(this, tp, key)
+            },
+            isLoading = { loadingTKey },
+        )
+        val tKeyDivider = divider()
 
         refreshTranslation = {
             val chosen = Prefs.translateProvider(this)
@@ -934,30 +821,32 @@ class SettingsActivity : Activity() {
             val target = translateTarget()
             tModelValue.text = Prefs.translateModel(this, target).ifBlank { defaultModelOption() }
             val ownKey = !translateUsesMain()
-            tKeyLabel.visibility = if (ownKey) View.VISIBLE else View.GONE
-            tKeyFrame.visibility = if (ownKey) View.VISIBLE else View.GONE
+            tKeyDivider.visibility = if (ownKey) View.VISIBLE else View.GONE
+            tKeyBlock.visibility = if (ownKey) View.VISIBLE else View.GONE
             if (ownKey) {
-                tKeyLabel.text = "${target.label} API key (used only for Translate)"
+                tKeyLabel.text = "${target.label} API key"
                 tKeyInput.hint = target.keyHint
-                loadingKey = true
+                loadingTKey = true
                 tKeyInput.setText(Prefs.apiKey(this, target))
-                loadingKey = false
+                loadingTKey = false
             }
         }
 
-        translateCard.addView(navRow("Provider", tProviderValue, 0).apply {
-            setOnClickListener {
-                val options = listOf(SAME_AS_MAIN_PROVIDER) + Provider.values().map { it.label }
-                val current = Prefs.translateProvider(this@SettingsActivity)?.label ?: SAME_AS_MAIN_PROVIDER
-                showModelPickerSheet(
-                    options, current, title = "Translate with",
-                    subtitle = "Your other AI buttons keep using the provider above", allowCustom = false,
-                ) { picked ->
-                    Prefs.setTranslateProvider(this@SettingsActivity, Provider.values().firstOrNull { it.label == picked })
-                    refreshTranslation()
-                }
+        translateCard.addView(flatRow("Provider", tProviderValue) {
+            listRequest++
+            val options = listOf(SAME_AS_MAIN_PROVIDER) + Provider.values().map { it.label }
+            val current = Prefs.translateProvider(this)?.label ?: SAME_AS_MAIN_PROVIDER
+            showModelPickerSheet(
+                options, current,
+                title = "Translate with",
+                subtitle = "Optional separate provider for Translate",
+                allowCustom = false,
+            ) { picked ->
+                Prefs.setTranslateProvider(this, Provider.values().firstOrNull { it.label == picked })
+                refreshTranslation()
             }
         })
+        translateCard.addView(divider())
         fun pickTranslateModel(target: Provider, names: List<String>) {
             val first = defaultModelOption()
             val current = Prefs.translateModel(this, target).ifBlank { first }
@@ -966,161 +855,55 @@ class SettingsActivity : Activity() {
                 refreshTranslation()
             }
         }
-        translateCard.addView(navRow("Model", tModelValue, 10).apply {
-            setOnClickListener { rowView ->
-                val target = translateTarget()
-                if (!target.listsModels) {
-                    pickTranslateModel(target, CLAUDE_MODELS)
-                    return@setOnClickListener
-                }
-                val key = if (translateUsesMain()) apiKeyInput.text.toString() else tKeyInput.text.toString()
-                rowView.isEnabled = false
-                val prev = tModelValue.text
-                tModelValue.text = "Loading…"
-                Thread {
-                    val result = runCatching { AiClient.listModels(target, key) }
-                    runOnUiThread {
-                        rowView.isEnabled = true
-                        tModelValue.text = prev
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        result.onSuccess { names -> pickTranslateModel(target, names) }.onFailure { e ->
-                            Toast.makeText(this@SettingsActivity, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
+        translateCard.addView(flatRow("Model", tModelValue) { rowView ->
+            val request = ++listRequest
+            val target = translateTarget()
+            if (!target.listsModels) {
+                pickTranslateModel(target, CLAUDE_MODELS)
+                return@flatRow
+            }
+            val key = Prefs.apiKey(this, target)
+            rowView.isEnabled = false
+            tModelValue.text = "Loading…"
+            Thread {
+                val result = runCatching { AiClient.listModels(target, key) }
+                runOnUiThread {
+                    rowView.isEnabled = true
+                    tModelValue.text = Prefs.translateModel(this@SettingsActivity, translateTarget())
+                        .ifBlank { defaultModelOption() }
+                    if (isFinishing || isDestroyed || !dialog.isShowing) return@runOnUiThread
+                    if (request != listRequest) return@runOnUiThread
+                    result.onSuccess { names -> pickTranslateModel(target, names) }.onFailure { e ->
+                        Toast.makeText(this@SettingsActivity, "Couldn't load models: ${e.message}", Toast.LENGTH_LONG).show()
                     }
-                }.start()
-            }
-        })
-        translateCard.addView(tKeyLabel)
-        translateCard.addView(tKeyFrame)
-        translateCard.addView(TextView(this).apply {
-            text = "Translate can use a different provider and model from your other AI buttons. " +
-                "A larger model translates less common languages more accurately, but replies more slowly."
-            setTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
-        })
-
-        // API key label + masked input + eye toggle + paste
-        keyLabelView = TextView(this).apply {
-            setTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(12); bottomMargin = dp(6) }
-        }
-        connCard.addView(keyLabelView)
-
-        var keyVisible = false
-        apiKeyInput = EditText(this).apply {
-            isSingleLine = true
-            background = null
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextColor(p.textPrimary)
-            setHintTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(14), dp(11), dp(6), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val eyeBtn = ImageView(this).apply {
-            setImageResource(R.drawable.ic_eye)
-            setColorFilter(p.textMuted)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = ThemePalette.softCircle(Color.TRANSPARENT, p.pillBg)
-            contentDescription = "Show or hide API key"
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-            setOnClickListener {
-                keyVisible = !keyVisible
-                val sel = apiKeyInput.selectionEnd.coerceAtLeast(0)
-                apiKeyInput.inputType = if (keyVisible) {
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                } else {
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 }
-                apiKeyInput.setSelection(sel.coerceAtMost(apiKeyInput.text.length))
-                setImageResource(if (keyVisible) R.drawable.ic_eye_off else R.drawable.ic_eye)
-            }
-        }
-        val pasteBtn = TextView(this).apply {
-            text = "Paste"
-            setTextColor(p.brandStart)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = ThemePalette.selectableRounded(
-                this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 8f,
-            )
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(6) }
-            setOnClickListener {
-                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@SettingsActivity)?.toString()?.trim()
-                if (!clip.isNullOrEmpty()) {
-                    apiKeyInput.setText(clip)
-                    apiKeyInput.setSelection(clip.length)
-                } else {
-                    Toast.makeText(this@SettingsActivity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        val apiKeyFrame = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(apiKeyInput)
-            addView(eyeBtn)
-            addView(pasteBtn)
-        }
-        applyFocusBorder(apiKeyFrame, apiKeyInput)
-        connCard.addView(apiKeyFrame)
-
-        testStatusText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-
-        // 3. WRITING PERSONA: "About you" + quick-tap chips
-        sheet.addView(connCard)
-        sheet.addView(sheetSectionTitle("TRANSLATE", p).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(20) }
+            }.start()
         })
+        translateCard.addView(tKeyDivider)
+        translateCard.addView(tKeyBlock)
         sheet.addView(translateCard)
-        sheet.addView(sheetSectionTitle("WRITING PERSONA", p).apply {
+
+        // 3. WRITING STYLE: clean "About you" box (auto-saves)
+        sheet.addView(sheetSectionTitle("WRITING STYLE", p).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(20) }
         })
-        val personaCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
-            setPadding(dp(14), dp(12), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-        personaCard.addView(TextView(this).apply {
+        val styleCard = cardContainer(padTopDp = 12, padBottomDp = 14)
+        styleCard.addView(TextView(this).apply {
             text = "About you"
             setTextColor(p.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.DEFAULT_BOLD
         })
-        personaCard.addView(mutedText("Personalises tone across rewrites & replies").apply {
+        styleCard.addView(mutedText("Guides tone in rewrites and replies").apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(2); bottomMargin = dp(10) }
         })
-
         val personaInput = EditText(this).apply {
             setText(Prefs.role(this@SettingsActivity))
-            hint = "e.g. Engineer, concise, friendly, no jargon"
+            hint = "e.g. Concise, friendly, no jargon"
             gravity = Gravity.TOP or Gravity.START
             minLines = 2
             maxLines = 4
@@ -1132,162 +915,26 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             )
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    Prefs.setRole(this@SettingsActivity, s?.toString().orEmpty())
+                }
+            })
         }
         val personaFrame = LinearLayout(this).apply { addView(personaInput) }
         applyFocusBorder(personaFrame, personaInput)
-        personaCard.addView(personaFrame)
+        styleCard.addView(personaFrame)
+        sheet.addView(styleCard)
 
-        // Quick-tap persona trait chips
-        val traits = listOf("Concise", "Friendly", "Formal", "Engineer", "Student", "Casual", "No jargon")
-        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chipViews = mutableListOf<Pair<String, TextView>>()
-        fun refreshChips() {
-            val parts = personaInput.text.toString().split(",").map { it.trim().lowercase() }.toSet()
-            chipViews.forEach { (trait, tv) ->
-                val active = trait.lowercase() in parts
-                tv.background = ThemePalette.selectableRounded(
-                    this,
-                    fill = if (active) p.brandSoft else p.pillBg,
-                    pressedFill = p.divider,
-                    stroke = if (active) p.brandStart else null,
-                    radiusDp = 14f,
-                )
-                tv.setTextColor(if (active) p.brandStart else p.textMuted)
-                tv.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            }
-        }
-        traits.forEachIndexed { idx, trait ->
-            val tv = TextView(this).apply {
-                text = trait
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(11), dp(6), dp(11), dp(6))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { if (idx > 0) marginStart = dp(6) }
-                setOnClickListener {
-                    val existing = personaInput.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
-                    val matchIdx = existing.indexOfFirst { it.equals(trait, ignoreCase = true) }
-                    if (matchIdx >= 0) existing.removeAt(matchIdx) else existing.add(trait)
-                    val updated = existing.joinToString(", ")
-                    personaInput.setText(updated)
-                    personaInput.setSelection(updated.length)
-                    refreshChips()
-                }
-            }
-            chipViews += trait to tv
-            chipRow.addView(tv)
-        }
-        personaInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refreshChips()
-            override fun afterTextChanged(s: Editable?) {}
-        })
-        refreshChips()
-        personaCard.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
-            addView(chipRow)
-        })
-        sheet.addView(personaCard)
-
-        // Primary Save & Secondary Test buttons
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(14) }
-        }
-        val testBtn = TextView(this).apply {
-            text = "Test"
-            gravity = Gravity.CENTER
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = ThemePalette.selectableRounded(
-                this@SettingsActivity, fill = p.pillBg, pressedFill = p.divider, stroke = p.cardBorder, radiusDp = 22f,
-            )
-            setPadding(dp(20), dp(12), dp(20), dp(12))
+        // 4. BEHAVIOR: matches Keyboard Settings' TYPING card
+        sheet.addView(sheetSectionTitle("BEHAVIOR", p).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(8) }
-            setOnClickListener { btn ->
-                val key = apiKeyInput.text.toString().trim()
-                val mdl = currentModelText().ifBlank { selectedProvider.defaultModel }
-                if (key.isEmpty()) {
-                    testStatusText.text = "Paste your ${selectedProvider.label} API key first"
-                    testStatusText.setTextColor(p.brandStart)
-                    testStatusText.visibility = View.VISIBLE
-                    return@setOnClickListener
-                }
-                btn.isEnabled = false
-                (btn as TextView).text = "Testing…"
-                testStatusText.text = "Checking connection to ${selectedProvider.label}…"
-                testStatusText.setTextColor(p.textMuted)
-                testStatusText.visibility = View.VISIBLE
-                val started = android.os.SystemClock.elapsedRealtime()
-                val prov = selectedProvider
-                Thread {
-                    val res = runCatching {
-                        AiClient.rewrite(AiClient.Request(prov, key, mdl, ""), RewriteStyle.FIX, "hello")
-                    }
-                    val ms = android.os.SystemClock.elapsedRealtime() - started
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        btn.isEnabled = true
-                        btn.text = "Test"
-                        res.onSuccess {
-                            val okColor = Color.parseColor(if (p.isDark) "#4ADE80" else "#1E8E4E")
-                            testStatusText.text = "Connected · ${ms}ms ✓"
-                            testStatusText.setTextColor(okColor)
-                        }.onFailure { e ->
-                            testStatusText.text = "Failed: ${e.message ?: e.javaClass.simpleName}"
-                            testStatusText.setTextColor(p.brandStart)
-                        }
-                    }
-                }.start()
-            }
-        }
-        val saveBtn = TextView(this).apply {
-            text = "Save AI Settings"
-            gravity = Gravity.CENTER
-            setTextColor(p.onBrand)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 22f)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                val key = apiKeyInput.text.toString()
-                val mdl = currentModelText().ifBlank { selectedProvider.defaultModel }
-                val role = personaInput.text.toString()
-                Prefs.save(this@SettingsActivity, selectedProvider, key, mdl, role)
-                drafts[selectedProvider] = key to mdl
-                refreshDashboard()
-                Toast.makeText(this@SettingsActivity, "Saved. Using ${selectedProvider.label}", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
-            }
-        }
-        actionRow.addView(testBtn)
-        actionRow.addView(saveBtn)
-        sheet.addView(actionRow)
-        sheet.addView(testStatusText)
-
-        // 4. AI BEHAVIOR: Smart voice, App-aware tone, Custom buttons
-        sheet.addView(sheetSectionTitle("AI BEHAVIOR", p).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(22) }
+            ).apply { topMargin = dp(20) }
         })
-        val behaviorCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
-            setPadding(dp(14), dp(6), dp(14), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
+        val behaviorCard = cardContainer(padTopDp = 6, padBottomDp = 10)
         fun behaviorRow(iconRes: Int, title: String, sub: TextView, trailing: View): LinearLayout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1296,7 +943,9 @@ class SettingsActivity : Activity() {
                 addView(iconBadge(iconRes, p))
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(10)
+                    }
                     addView(TextView(this@SettingsActivity).apply {
                         text = title
                         setTextColor(p.textPrimary)
@@ -1309,80 +958,72 @@ class SettingsActivity : Activity() {
             }
         behaviorCard.addView(behaviorRow(
             R.drawable.ic_mic, "Smart voice cleanup",
-            mutedText("Removes \"um\", adds punctuation and applies \"no wait…\" before text goes in"),
-            styledSwitch(p, Prefs.smartVoice(this)) {
-                Prefs.setSmartVoice(this, it)
-                refreshAiCard()
-            },
+            mutedText("Clean up spoken dictation"),
+            styledSwitch(p, Prefs.smartVoice(this)) { Prefs.setSmartVoice(this, it) },
         ))
         behaviorCard.addView(divider())
         behaviorCard.addView(behaviorRow(
             R.drawable.ic_sparkles, "Match the app",
-            mutedText("Rewrites sound like chat in WhatsApp, email in Gmail, crisp in Slack"),
-            styledSwitch(p, Prefs.appAwareTone(this)) {
-                Prefs.setAppAwareTone(this, it)
-                refreshAiCard()
-            },
+            mutedText("Adapt tone per app"),
+            styledSwitch(p, Prefs.appAwareTone(this)) { Prefs.setAppAwareTone(this, it) },
         ))
         behaviorCard.addView(divider())
         behaviorCard.addView(behaviorRow(
-            R.drawable.ic_globe, "Bangla in AI answers",
-            mutedText("The script rewrites, replies and Translate to Bangla come back in"),
-            // Nothing on the right (the choices go below). A bare View would take the whole width.
+            R.drawable.ic_globe, "Bangla output",
+            mutedText("Script for Bangla answers"),
             View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 0) },
         ))
-        val scriptChips = LinearLayout(this).apply {
+        // Segmented pill matching Appearance (Light / Dark / System)
+        val scriptSegment = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(10))
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 14f)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38),
+            ).apply { bottomMargin = dp(10) }
         }
-        fun paintScriptChips() {
+        fun paintScriptSegment() {
             val current = Prefs.aiBanglaScript(this)
-            for (i in 0 until scriptChips.childCount) {
-                val chip = scriptChips.getChildAt(i) as TextView
-                val on = chip.tag == current
-                chip.setTextColor(if (on) p.brandStart else p.textMuted)
-                chip.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                chip.background = ThemePalette.roundedCard(
-                    this, fill = if (on) p.brandSoft else p.pillBg,
-                    stroke = if (on) p.brandBorder else p.pillBg, radiusDp = 14f,
-                )
+            for (i in 0 until scriptSegment.childCount) {
+                val seg = scriptSegment.getChildAt(i) as TextView
+                val on = seg.tag == current
+                seg.background = if (on) ThemePalette.orangeGradient(this, p, radiusDp = 11f) else null
+                seg.setTextColor(if (on) p.onBrand else p.textMuted)
             }
         }
-        BanglaScript.values().forEachIndexed { i, script ->
-            scriptChips.addView(TextView(this).apply {
+        BanglaScript.values().forEach { script ->
+            scriptSegment.addView(TextView(this).apply {
                 text = script.label
                 tag = script
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(dp(8), dp(7), dp(8), dp(7))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { if (i > 0) marginStart = dp(8) }
+                typeface = Typeface.DEFAULT_BOLD
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
                 setOnClickListener {
                     Prefs.setAiBanglaScript(this@SettingsActivity, script)
-                    paintScriptChips()
-                    refreshAiCard()
+                    paintScriptSegment()
                 }
             })
         }
-        paintScriptChips()
-        behaviorCard.addView(scriptChips)
+        paintScriptSegment()
+        behaviorCard.addView(scriptSegment)
         behaviorCard.addView(divider())
         behaviorCard.addView(pairListEditor(
-            p, title = "Your AI buttons",
-            hint = "One-tap buttons on the keyboard's AI bar",
+            p, title = "Custom buttons",
+            hint = "Extra buttons on the AI bar",
             firstHint = "Button name, e.g. Make it funny",
-            secondHint = "What the AI should do, e.g. Rewrite it with a light, funny touch",
+            secondHint = "What the AI should do, e.g. Rewrite with a light touch",
             load = { Prefs.customPrompts(this).map { it.label to it.instruction } },
-            save = { list ->
-                Prefs.setCustomPrompts(this, list.map { CustomPrompt(it.first, it.second) })
-                refreshAiCard()
-            },
+            save = { list -> Prefs.setCustomPrompts(this, list.map { CustomPrompt(it.first, it.second) }) },
             shown = { (a, b) -> a to b },
         ))
         sheet.addView(behaviorCard)
 
-        loadProviderFields(selectedProvider)
+        refreshModelFields()
+        dialog.setOnDismissListener { refreshDashboard() }
         applyBottomSheetInsets(sheet, dp(28))
         dialog.setContentView(wrapInSheetScroll(sheet))
         dialog.show()

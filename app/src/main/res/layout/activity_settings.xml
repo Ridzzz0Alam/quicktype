@@ -468,13 +468,13 @@
             android:orientation="horizontal"
             android:padding="4dp" />
 
-        <!-- AI INTELLIGENCE SUMMARY CARD (taps open AI Intelligence Bottom Sheet) -->
+        <!-- AI SETTINGS CARD (taps open AI Settings Bottom Sheet) -->
         <TextView
             android:id="@+id/label_ai"
             style="@style/SectionHeader"
             android:layout_marginTop="24dp"
             android:layout_marginBottom="10dp"
-            android:text="AI INTELLIGENCE" />
+            android:text="AI" />
 
         <LinearLayout
             android:id="@+id/card_ai"
@@ -482,96 +482,65 @@
             android:layout_height="wrap_content"
             android:clickable="true"
             android:focusable="true"
-            android:orientation="vertical"
-            android:padding="16dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="14dp">
 
-            <!-- Top row: Sparkle icon + Provider/Model + Live status pill + Chevron -->
+            <ImageView
+                android:id="@+id/ic_ai_card"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="12dp"
+                android:padding="9dp"
+                android:src="@drawable/ic_sparkles" />
+
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <ImageView
-                    android:id="@+id/ic_ai_card"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="12dp"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_sparkles" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/tv_ai_provider"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Ollama Cloud"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tv_ai_model"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="1dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="gpt-oss:20b"
-                        android:textSize="12.5sp" />
-                </LinearLayout>
+                android:layout_weight="1"
+                android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/tv_ai_status"
+                    android:id="@+id/tv_ai_provider"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="6dp"
-                    android:paddingStart="10dp"
-                    android:paddingTop="4dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="4dp"
-                    android:text="Add key"
-                    android:textSize="11.5sp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="AI Settings"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
-                <ImageView
-                    android:id="@+id/chev_ai"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@drawable/ic_chevron_right" />
+                <TextView
+                    android:id="@+id/tv_ai_model"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Ollama Cloud · gpt-oss:20b"
+                    android:textSize="12.5sp" />
             </LinearLayout>
 
-            <View
-                android:id="@+id/div_ai_card"
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="14dp"
-                android:layout_marginBottom="12dp" />
-
-            <!-- Persona preview line -->
             <TextView
-                android:id="@+id/tv_ai_persona"
-                android:layout_width="match_parent"
+                android:id="@+id/tv_ai_status"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Tap to configure API key, model &amp; writing persona"
-                android:textSize="13sp" />
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="6dp"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
+                android:text="Add key"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
-            <!-- Active AI feature pills (wrapped onto rows in code) -->
-            <LinearLayout
-                android:id="@+id/ai_feature_pills"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="vertical" />
+            <ImageView
+                android:id="@+id/chev_ai"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:src="@drawable/ic_chevron_right" />
         </LinearLayout>
 
         <!-- TRY IT PLAYGROUND CARD -->

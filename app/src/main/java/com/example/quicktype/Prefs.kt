@@ -138,21 +138,21 @@ object Prefs {
     fun setApiKey(ctx: Context, p: Provider, key: String) =
         sp(ctx).edit().putString(keyName(p), key.trim()).apply()
 
+    fun setProvider(ctx: Context, p: Provider) =
+        sp(ctx).edit().putString(KEY_PROVIDER, p.name).apply()
+
+    fun setModel(ctx: Context, p: Provider, model: String) =
+        sp(ctx).edit().putString(modelName(p), model.trim()).apply()
+
+    fun setRole(ctx: Context, role: String) =
+        sp(ctx).edit().putString(KEY_ROLE, role.trim()).apply()
+
     /** The model used only by Translate; blank means Translate uses the main model. */
     fun translateModel(ctx: Context, p: Provider = provider(ctx)): String =
         sp(ctx).getString(translateModelName(p), "") ?: ""
 
     fun setTranslateModel(ctx: Context, p: Provider, model: String) =
         sp(ctx).edit().putString(translateModelName(p), model.trim()).apply()
-
-    fun save(ctx: Context, provider: Provider, apiKey: String, model: String, role: String) {
-        sp(ctx).edit()
-            .putString(KEY_PROVIDER, provider.name)
-            .putString(keyName(provider), apiKey.trim())
-            .putString(modelName(provider), model.trim())
-            .putString(KEY_ROLE, role.trim())
-            .apply()
-    }
 
     // ---------------------------------------------------------------- keyboard settings
 
