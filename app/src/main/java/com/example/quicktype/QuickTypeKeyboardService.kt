@@ -152,6 +152,33 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var expectedCursor = -1
     private var lastSyncedCursor = -1
     private var fieldAllowsWords = false
+    /** An email field (by type, or a hint that says "email"): saved emails show in the strip. */
+    private var isEmailField = false
+    /** A username-ish box (email, or a hint with user / login / phone): remembered for "Save login?". */
+    private var isLoginNameField = false
+    private var fieldPackage = ""
+    /** What the email / username or password box holds, read shortly after typing stops. */
+    private var capturedText: String? = null
+    /** The password in this box came from the vault: don't offer to save it again. */
+    private var passwordFromVault = false
+    /** The last username typed in [loginUserApp], and when. */
+    private var loginUser = ""
+    private var loginUserApp = ""
+    private var loginUserAt = 0L
+
+    /** "Save login for Instagram?": waits up to [OFFER_MS] for the user to answer. */
+    private data class LoginOffer(
+        val app: String, val appName: String, val username: String, val password: String,
+        val update: Boolean, val at: Long,
+    )
+    private var loginOffer: LoginOffer? = null
+
+    private val captureFieldRunnable = Runnable { captureField() }
+    /** [captureFieldRunnable] is waiting: [capturedText] may be missing the last letters. */
+    private var captureScheduled = false
+
+    /** The vault list over the keys (in [mediaHost]), while open. */
+    private var vaultPanel: View? = null
     private var noLearning = false
     private var autocorrectOn = true
     private var suggestionsOn = true
@@ -201,6 +228,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private lateinit var keysWrapper: LinearLayout
     private lateinit var btnKbSettings: ImageView
     private lateinit var btnKbTranslate: ImageView
+    private lateinit var btnKbVault: ImageView
     private lateinit var btnHideKeyboard: ImageView
     private var sideColumn: LinearLayout? = null
     /** ";" was just typed at the start of a word: the next word may be a text shortcut. */
@@ -265,6 +293,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         keysWrapper = root.findViewById(R.id.keys_wrapper)
         btnKbSettings = root.findViewById(R.id.btn_kb_settings)
         btnKbTranslate = root.findViewById(R.id.btn_kb_translate)
+        btnKbVault = root.findViewById(R.id.btn_kb_vault)
+        btnKbVault.setOnClickListener {
+            performKeyHaptic(it)
+            click(KeyKind.STANDARD)
+            openVault()
+        }
         btnHideKeyboard = root.findViewById(R.id.btn_hide_keyboard)
         btnKbSettings.setOnClickListener {
             performKeyHaptic(it)
@@ -383,8 +417,17 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        leaveField(canRead = false)
         isPasswordField = isPassword(info)
         fieldAllowsWords = allowsWordFeatures(info)
+        isEmailField = isEmail(info)
+        isLoginNameField = isEmailField || run {
+            val hint = "${info.hintText ?: ""} ${info.label ?: ""}".lowercase()
+            listOf("user", "login", "phone", "mobile").any { it in hint }
+        }
+        fieldPackage = info.packageName.orEmpty()
+        capturedText = null
+        passwordFromVault = false
         // Field type only, never the text: shows why a field has no autocorrect/suggestions.
         android.util.Log.d(
             "QuickTypeField",
@@ -418,14 +461,17 @@ class QuickTypeKeyboardService : InputMethodService() {
         checkFreshClipboard()
         updateToolbarEnabled()
         clearStatus()
-        if (isPasswordField) {
-            setStatus("AI is off in password fields")
-        } else {
-            refreshIdleStrip()
+        pendingNote?.let { pendingNote = null; setStatus(it) }
+        refreshIdleStrip()
+        // Back from the fingerprint prompt the keyboard opened: show the logins.
+        if (Vault.keyboardWantsList) {
+            Vault.keyboardWantsList = false
+            if (Vault.unlockedEntries() != null) main.post { showVaultPanel() }
         }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        leaveField(canRead = true)
         main.removeCallbacks(clearStatusRunnable)
         statusMessage = null
         statusSticky = false
@@ -445,6 +491,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // Email, username and password boxes: read the text once typing pauses (not on every key).
+        if (isLoginNameField || isPasswordField) {
+            main.removeCallbacks(captureFieldRunnable)
+            main.postDelayed(captureFieldRunnable, CAPTURE_DELAY_MS)
+            captureScheduled = true
+        }
         selStart = newSelStart
         selEnd = newSelEnd
         // Asking the app for caps mode is a blocking call; while typing fast, selection
@@ -576,6 +628,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnKbSettings.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
         btnKbSettings.setColorFilter(p.kbKeyText)
         btnKbTranslate.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+        btnKbVault.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+        btnKbVault.setColorFilter(p.kbKeyText)
         tintGlobe()
 
         buildToolbar()
@@ -1919,6 +1973,14 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         if (stripHasWordContent) return
 
+        if (!aiReviewOpen() && !promptMode) {
+            val offer = loginOffer
+            if (offer != null && SystemClock.elapsedRealtime() - offer.at < OFFER_MS) return showLoginOffer(offer)
+            loginOffer = null
+            if (isPasswordField) return showPasswordStrip()
+            if (isEmailField) return showEmailStrip()
+        }
+
         val clip = if (aiReviewOpen()) null else freshClipText()
         if (clip != null && clip == ideasFor) {
             showReplyIdeas(clip)
@@ -2166,6 +2228,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (currentWord.isNotEmpty()) noteWordKept(currentWord.toString())
         resetWordTracking() // no autocorrect on Enter: it often sends the message straight away
         if (promptMode) return submitPrompt()
+        if (isLoginNameField || isPasswordField) captureField() // Enter often submits the sign-in
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
@@ -2364,6 +2427,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (keysHeight > 0) {
             mediaHost.layoutParams = mediaHost.layoutParams.apply { height = keysHeight }
         }
+        removeVaultPanel()
+        panel.visibility = View.VISIBLE
         panel.show()
         mediaHost.visibility = View.VISIBLE
     }
@@ -2371,6 +2436,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun hideMediaPanel() {
         if (!::mediaHost.isInitialized || mediaHost.visibility != View.VISIBLE) return
         mediaHost.visibility = View.GONE
+        removeVaultPanel()
         mediaPanel?.onHidden()
     }
 
@@ -2844,8 +2910,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             return
         }
         statusMessage = text
-        // In a password field the "AI is off" notice is the only thing the row shows: keep it.
-        statusSticky = busy || isPasswordField
+        statusSticky = busy
         refreshIdleStrip()
         if (!statusSticky) {
             main.postDelayed(clearStatusRunnable, STATUS_AUTO_CLEAR_MS)
@@ -3317,6 +3382,378 @@ class QuickTypeKeyboardService : InputMethodService() {
         )
     }
 
+    // ---------------------------------------------------------------- emails and vault
+
+    private fun isEmail(info: EditorInfo): Boolean {
+        if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+        when (info.inputType and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> return true
+        }
+        if (isPassword(info)) return false
+        val hint = "${info.hintText ?: ""} ${info.label ?: ""}".lowercase()
+        return "email" in hint || "e-mail" in hint
+    }
+
+    private fun stripChip(text: String, accent: Boolean, onClick: () -> Unit) = TextView(this).apply {
+        val p = palette
+        this.text = text
+        gravity = Gravity.CENTER
+        maxLines = 1
+        setTextColor(if (accent) p.brandStart else p.kbKeyText)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        if (accent) typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(12), 0, dp(12), 0)
+        background = ThemePalette.selectableRounded(
+            this@QuickTypeKeyboardService, fill = if (accent) p.brandSoft else p.pillBg, pressedFill = p.kbKeyPressed, radiusDp = 12f,
+        )
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26)).apply {
+            marginEnd = dp(6)
+        }
+        setOnClickListener {
+            performKeyHaptic(it)
+            click(KeyKind.STANDARD)
+            onClick()
+        }
+    }
+
+    /** A row of chips that scrolls sideways, filling the strip. */
+    private fun showChipRow(chips: List<View>) {
+        val strip = suggestionStrip
+        strip.removeAllViews()
+        strip.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(LinearLayout(this@QuickTypeKeyboardService).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), 0, dp(4), 0)
+                chips.forEach { addView(it) }
+            })
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        })
+        strip.visibility = View.VISIBLE
+    }
+
+    /** Email field: saved emails (tap to fill), Save (keeps what is typed), and the vault. */
+    private fun showEmailStrip() {
+        val chips = mutableListOf<View>()
+        Prefs.savedEmails(this).forEach { email -> chips += stripChip(email, accent = false) { fillEmail(email) } }
+        chips += stripChip("+ Save email", accent = true) { saveTypedEmail() }
+        chips += stripChip("Passwords", accent = true) { openVault() }
+        showChipRow(chips)
+    }
+
+    /** Password field: fill from the vault, make a strong password, and a reminder that AI is off. */
+    private fun showPasswordStrip() {
+        val fill = if (Vault.hasLoginFor(this, fieldPackage)) "Fill ${appName(fieldPackage)} login" else "Fill from vault"
+        showChipRow(listOf(
+            stripChip(fill, accent = true) { openVault() },
+            stripChip("Strong password", accent = false) { typeStrongPassword() },
+            TextView(this).apply {
+                text = "AI is off in password fields"
+                setTextColor(palette.kbMutedText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), 0, dp(6), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26))
+            },
+        ))
+    }
+
+    /** Sign-up helper: types a strong random password; leaving the box then offers to save it. */
+    private fun typeStrongPassword() {
+        val ic = currentInputConnection ?: return
+        val pw = Vault.generatePassword()
+        resetWordTracking()
+        ic.commitText(pw, 1)
+        expectedCursor = -1
+        passwordFromVault = false
+        setStatus("Strong password typed. You'll be asked to save it")
+    }
+
+    /** Reads the email / username or password box (shortly after typing pauses, and on leaving it). */
+    private fun captureField() {
+        main.removeCallbacks(captureFieldRunnable)
+        captureScheduled = false
+        if (!isLoginNameField && !isPasswordField) return
+        val ic = currentInputConnection
+        val before = runCatching { ic?.getTextBeforeCursor(200, 0) }.getOrNull()
+        val after = runCatching { ic?.getTextAfterCursor(200, 0) }.getOrNull()
+        if (before == null || after == null) {
+            capturedText = null // the box is gone: an older reading could be half-typed, so drop it
+            return
+        }
+        val text = before.toString() + after.toString()
+        capturedText = if (isPasswordField) text else text.trim()
+        if (isLoginNameField && capturedText!!.isNotEmpty()) {
+            loginUser = capturedText!!
+            loginUserApp = fieldPackage
+            loginUserAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** A message for the next box (the one leaving can't show it any more). */
+    private var pendingNote: String? = null
+
+    /**
+     * The user is leaving a box: save a new email, or offer to save the password just typed.
+     * Runs when the keyboard closes or moves to another box.
+     */
+    private fun leaveField(canRead: Boolean) {
+        if (captureScheduled) {
+            if (canRead) {
+                captureField()
+            } else { // the new box is already connected: the old text can't be read any more
+                main.removeCallbacks(captureFieldRunnable)
+                captureScheduled = false
+                capturedText = null
+            }
+        }
+        val text = capturedText ?: return
+        capturedText = null
+        if (isEmailField && EMAIL_REGEX.matches(text) && Prefs.autoSaveEmails(this)) {
+            if (Prefs.addSavedEmail(this, text)) pendingNote = "Saved $text to your emails"
+        }
+        if (isPasswordField && text.isNotEmpty() && !passwordFromVault && offerAllowed()) {
+            val user = if (loginUserApp == fieldPackage && SystemClock.elapsedRealtime() - loginUserAt < OFFER_MS) loginUser else ""
+            when (Vault.known(this, fieldPackage, user, text)) {
+                Vault.Known.SAME -> Unit
+                Vault.Known.OTHER_PASSWORD -> loginOffer = LoginOffer(fieldPackage, appName(fieldPackage), user, text, true, SystemClock.elapsedRealtime())
+                Vault.Known.NEW -> loginOffer = LoginOffer(fieldPackage, appName(fieldPackage), user, text, false, SystemClock.elapsedRealtime())
+            }
+        }
+    }
+
+    private fun offerAllowed(): Boolean =
+        Prefs.offerSavePasswords(this) && Vault.deviceSecure(this) &&
+            fieldPackage.isNotEmpty() && fieldPackage != packageName && fieldPackage !in Prefs.neverSaveApps(this)
+
+    /** "Instagram" for com.instagram.android: the app's own name, or a tidy guess from the package. */
+    private fun appName(pkg: String): String {
+        runCatching {
+            val label = packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+            if (label.isNotBlank() && label != pkg) return label
+        }
+        val skip = setOf("com", "org", "net", "android", "app", "apps", "mobile", "www", "client", "main")
+        val part = pkg.split('.').filter { it.lowercase() !in skip && it.length > 1 }.firstOrNull() ?: pkg
+        return part.replaceFirstChar { it.uppercase() }
+    }
+
+    /** The card in the strip: "Save login for Instagram?" with Save, Never and close. */
+    private fun showLoginOffer(offer: LoginOffer) {
+        val p = palette
+        val strip = suggestionStrip
+        strip.removeAllViews()
+        strip.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_key)
+            setColorFilter(p.brandStart)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(4) }
+        })
+        strip.addView(TextView(this).apply {
+            val who = if (offer.username.isNotEmpty()) " (${offer.username})" else ""
+            text = if (offer.update) "Update password for ${offer.appName}$who?" else "Save login for ${offer.appName}$who?"
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(p.kbKeyText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(dp(6), 0, dp(4), 0)
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        })
+        strip.addView(stripChip(if (offer.update) "Update" else "Save", accent = true) { acceptLoginOffer(offer) })
+        if (!offer.update) strip.addView(stripChip("Never", accent = false) {
+            Prefs.addNeverSaveApp(this, offer.app)
+            loginOffer = null
+            setStatus("Won't ask for ${offer.appName} again (turn it back on in Keyboard Settings)")
+        })
+        strip.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(p.kbMutedText)
+            contentDescription = "Not now"
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            setOnClickListener {
+                performKeyHaptic(it)
+                loginOffer = null
+                refreshIdleStrip()
+            }
+        })
+        strip.visibility = View.VISIBLE
+    }
+
+    private fun acceptLoginOffer(offer: LoginOffer) {
+        loginOffer = null
+        val entry = VaultEntry(title = offer.appName, username = offer.username, password = offer.password, app = offer.app)
+        if (Vault.unlockedEntries() != null) {
+            try {
+                Vault.addOrUpdate(this, entry)
+                setStatus("Saved to your vault")
+                return
+            } catch (e: android.security.keystore.UserNotAuthenticatedException) {
+                // the unlock ran out: ask again below
+            } catch (e: Exception) {
+                setStatus("Could not save: ${e.javaClass.simpleName}")
+                return
+            }
+        }
+        Vault.pendingSave = entry
+        startActivity(Intent(this, VaultUnlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Puts [email] in, replacing what was typed before the cursor if the email starts with it. */
+    private fun fillEmail(email: String) {
+        val ic = currentInputConnection ?: return
+        resetWordTracking()
+        val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
+        val typed = before.takeLastWhile { !it.isWhitespace() }
+        ic.beginBatchEdit()
+        if (typed.isNotEmpty() && email.startsWith(typed, ignoreCase = true)) ic.deleteSurroundingText(typed.length, 0)
+        ic.commitText(email, 1)
+        ic.endBatchEdit()
+        expectedCursor = -1
+    }
+
+    private fun saveTypedEmail() {
+        val ic = currentInputConnection ?: return
+        val text = (ic.getTextBeforeCursor(200, 0)?.toString().orEmpty() +
+            ic.getTextAfterCursor(200, 0)?.toString().orEmpty()).trim()
+        if (!EMAIL_REGEX.matches(text)) return setStatus("Type the email first, then tap Save")
+        if (Prefs.addSavedEmail(this, text)) setStatus("Saved $text") else setStatus("Already saved")
+    }
+
+    /** Shows the logins, or asks for fingerprint / screen lock first. */
+    private fun openVault() {
+        if (promptMode) exitPromptMode()
+        if (Vault.unlockedEntries() != null) return showVaultPanel()
+        if (!Vault.deviceSecure(this)) return setStatus("Set a screen lock in Android settings to use the vault")
+        Vault.keyboardWantsList = true
+        startActivity(
+            Intent(this, VaultUnlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    private fun removeVaultPanel() {
+        vaultPanel?.let { mediaHost.removeView(it) }
+        vaultPanel = null
+    }
+
+    /** The logins over the keys: tap Username or Password to type it into the field. */
+    private fun showVaultPanel() {
+        if (!::mediaHost.isInitialized) return
+        val entries = Vault.unlockedEntries() ?: return openVault()
+        dismissAiPanel()
+        if (listening) cancelVoice()
+        keysContainer.cancelAll()
+        removeVaultPanel()
+        mediaPanel?.visibility = View.GONE
+        val p = palette
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (entries.isEmpty()) {
+            rows.addView(TextView(this).apply {
+                text = "No logins saved yet. Tap Manage to add one."
+                setTextColor(p.kbMutedText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(dp(8), dp(16), dp(8), 0)
+            })
+        }
+        // Logins saved from this app come first.
+        entries.sortedWith(compareBy({ it.app != fieldPackage }, { it.title.lowercase() })).forEach { e ->
+            rows.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = ThemePalette.roundedCard(this@QuickTypeKeyboardService, fill = p.kbKey, radiusDp = 12f)
+                setPadding(dp(12), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) }
+                addView(LinearLayout(this@QuickTypeKeyboardService).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(TextView(this@QuickTypeKeyboardService).apply {
+                        text = e.title
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setTextColor(p.kbKeyText)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    if (e.username.isNotBlank()) addView(TextView(this@QuickTypeKeyboardService).apply {
+                        text = e.username
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setTextColor(p.kbMutedText)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    })
+                })
+                if (e.username.isNotBlank()) addView(stripChip("Username", accent = false) { typeSecret(e.username, close = false) })
+                addView(stripChip("Password", accent = true) { typeSecret(e.password, close = true) })
+            })
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(p.kbBg)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            addView(LinearLayout(this@QuickTypeKeyboardService).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@QuickTypeKeyboardService).apply {
+                    text = "PASSWORDS"
+                    setTextColor(p.kbMutedText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    letterSpacing = 0.1f
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(stripChip("Manage", accent = false) {
+                    hideMediaPanel()
+                    startActivity(Intent(this@QuickTypeKeyboardService, VaultActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                })
+                addView(stripChip("Lock", accent = false) {
+                    Vault.lock()
+                    hideMediaPanel()
+                })
+                addView(ImageView(this@QuickTypeKeyboardService).apply {
+                    setImageResource(R.drawable.ic_close)
+                    setColorFilter(p.kbKeyText)
+                    contentDescription = "Close passwords"
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+                    layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                    setOnClickListener {
+                        performKeyHaptic(it)
+                        hideMediaPanel()
+                    }
+                })
+            })
+            addView(android.widget.ScrollView(this@QuickTypeKeyboardService).apply {
+                addView(rows)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            })
+        }
+        val keysHeight = (keysContainer.parent as View).height
+        if (keysHeight > 0) mediaHost.layoutParams = mediaHost.layoutParams.apply { height = keysHeight }
+        mediaHost.addView(panel, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
+        vaultPanel = panel
+        mediaHost.visibility = View.VISIBLE
+    }
+
+    /** Types a username or password exactly as saved: no autocorrect, learning or clipboard. */
+    private fun typeSecret(text: String, close: Boolean) {
+        val ic = currentInputConnection ?: return
+        resetWordTracking()
+        ic.commitText(text, 1)
+        expectedCursor = -1
+        if (isPasswordField) {
+            passwordFromVault = true
+            loginOffer = null // an offer for a half-typed password from before the vault opened
+        }
+        if (close) hideMediaPanel()
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun isPassword(info: EditorInfo): Boolean {
@@ -3333,6 +3770,10 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private companion object {
         const val MAX_CHARS = 10_000
+        const val CAPTURE_DELAY_MS = 700L
+        /** How long a "Save login?" offer (and the username before it) stays. */
+        const val OFFER_MS = 5 * 60 * 1000L
+        val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[a-zA-Z]{2,}$")
         /** Characters that end a word (and trigger autocorrect). */
         const val WORD_SEPARATORS = " .,?!;:)\"।"
         const val REPEAT_DELAY_MS = 400L

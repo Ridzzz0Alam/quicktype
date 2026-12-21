@@ -34,6 +34,25 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
   ("kemon" -> acho / achen / aso).
 - The word before helps choose a correction.
 
+**Saved emails and password vault** (`Vault.kt`, `VaultActivity.kt`, `VaultUnlockActivity.kt`)
+- Email fields (by type, or a hint/label with "email"): the strip shows saved emails (tap fills, replacing
+  a typed start), "+ Save email" (saves what is in the box) and "Passwords". Managed in Keyboard Settings.
+- Vault: entries in one AES-GCM file in noBackupFilesDir; the Keystore key needs a fingerprint / screen
+  lock unlock (valid 5 min; not invalidated by new fingerprints; removing the screen lock destroys it).
+  The keyboard keeps the list 2 min. The key button in the bottom bar, or "Fill from vault" in password
+  fields, opens the list over the keys (unlock screen first if locked). VaultActivity (FLAG_SECURE,
+  closes when left) adds, edits, deletes and generates passwords. Not backed up yet (Drive backup next).
+- Auto-save: email / username / password boxes are read 700 ms after typing pauses (onUpdateSelection),
+  and on Enter and onFinishInputView. Leaving an email box saves a new email ("Saved ... to your emails"
+  note in the next box). Leaving a password box (not filled from the vault, not QuickType itself, app not
+  on the Never list) makes a "Save login for <App> (user)?" card in the strip for 5 min; the username is the
+  last email/username box in the same app. Vault keeps HMAC tags (second Keystore key, no auth) so the
+  keyboard knows, while locked, if the login is saved (no card), saved with another password ("Update")
+  or new, and which apps have logins ("Fill <App> login" chip; that app's logins sort first).
+  Password boxes also get "Strong password". Settings switches: "Save new emails by themselves",
+  "Offer to save passwords" (turning it on clears the Never list). Web pages show the browser's name
+  (e.g. Chrome) because a keyboard isn't told the site.
+
 **Number pad** (`buildNumpad` in `QuickTypeKeyboardService.kt`)
 - Big phone-style grid (1-9, 0, - , . delete, enter). Opens by itself in number, phone and date
   fields; hold `123` to open it anywhere, `ABC` goes back. Hold - for + * / # ( ) =, hold . for : % $ ৳ @.

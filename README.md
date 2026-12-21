@@ -114,6 +114,9 @@ Highlights:
 - **Fast typing:** every touch goes to the nearest key, several fingers are tracked at once, and
   overlapping (rolling) taps all count.
 - Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
+- **Saved emails:** in an email box, your saved emails show above the keys; tap one to fill it. A new email you type is saved by itself when you leave the box (or tap **+ Save email**). Manage them in Keyboard Settings.
+- **Password vault:** logins encrypted on the phone (Android Keystore) and unlocked with your fingerprint or screen lock. Tap the key under the keys (or **Fill from vault** in a password box), then tap Username or Password to type it. Never copied, sent to the AI or learned. Manage it in Keyboard Settings -> Password vault.
+- **Save login?** After you type a password in an app or web page, a card above the keys offers to save the login (or update it if the password changed). **Never** stops asking for that app. On sign-up pages, **Strong password** types a strong random password for you.
 - **Number pad:** opens by itself in number and phone fields. Hold `123` to open it anywhere; `ABC` goes back.
 - **Text shortcuts:** type `;` plus a shortcut, then space, to expand it.
 - **One-handed mode** (left or right), adjustable **keyboard height** and **key letter size**, a

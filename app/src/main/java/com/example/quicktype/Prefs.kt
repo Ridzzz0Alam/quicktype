@@ -245,6 +245,38 @@ object Prefs {
 
     // ---- clipboard history (kept only on the phone)
 
+    // ---- saved emails (offered in email fields)
+
+    fun savedEmails(ctx: Context): List<String> = runCatching {
+        val arr = JSONArray(sp(ctx).getString("saved_emails", "[]"))
+        (0 until arr.length()).map { arr.getString(it) }
+    }.getOrDefault(emptyList())
+
+    fun setSavedEmails(ctx: Context, list: List<String>) =
+        sp(ctx).edit().putString("saved_emails", JSONArray(list.distinctBy { it.lowercase() }).toString()).apply()
+
+    /** Save a new email by itself when you leave an email box. */
+    fun autoSaveEmails(ctx: Context): Boolean = sp(ctx).getBoolean("auto_save_emails", true)
+    fun setAutoSaveEmails(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("auto_save_emails", on).apply()
+
+    /** Offer "Save login?" after a password is typed. */
+    fun offerSavePasswords(ctx: Context): Boolean = sp(ctx).getBoolean("offer_save_passwords", true)
+    fun setOfferSavePasswords(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("offer_save_passwords", on).apply()
+
+    /** Apps the user said "Never" to for saving logins. */
+    fun neverSaveApps(ctx: Context): Set<String> = sp(ctx).getStringSet("never_save_apps", null).orEmpty()
+    fun addNeverSaveApp(ctx: Context, app: String) =
+        sp(ctx).edit().putStringSet("never_save_apps", neverSaveApps(ctx) + app).apply()
+    fun clearNeverSaveApps(ctx: Context) = sp(ctx).edit().remove("never_save_apps").apply()
+
+    /** Adds [email] (first in the list). Returns false if it was already saved. */
+    fun addSavedEmail(ctx: Context, email: String): Boolean {
+        val list = savedEmails(ctx)
+        if (list.any { it.equals(email, ignoreCase = true) }) return false
+        setSavedEmails(ctx, listOf(email) + list)
+        return true
+    }
+
     fun clipboardHistoryEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_CLIP_ENABLED, true)
 
     fun setClipboardHistoryEnabled(ctx: Context, on: Boolean) {

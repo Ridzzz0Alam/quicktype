@@ -1751,6 +1751,66 @@ class SettingsActivity : Activity() {
             ))
         })
 
+        // EMAILS & PASSWORDS: saved emails for email fields, and the password vault
+        sheet.addView(sheetSectionTitle("EMAILS & PASSWORDS", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(20) }
+        })
+        sheet.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            setPadding(dp(14), dp(6), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            addView(savedEmailsEditor(p))
+            addView(settingSwitchRow(p, "Save new emails by themselves",
+                "When you leave an email box, a new email is added here", Prefs.autoSaveEmails(this@SettingsActivity)) {
+                Prefs.setAutoSaveEmails(this@SettingsActivity, it)
+            })
+            addView(View(this@SettingsActivity).apply {
+                setBackgroundColor(p.divider)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                    topMargin = dp(12)
+                }
+            })
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(4))
+                background = ThemePalette.selectableRounded(this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 10f)
+                addView(LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = "Password vault"
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = "Logins locked with your fingerprint or screen lock, only on this phone. " +
+                            "Fill them with the key under the keys."
+                        setTextColor(p.textMuted)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    })
+                })
+                addView(ImageView(this@SettingsActivity).apply {
+                    setImageResource(R.drawable.ic_chevron_right)
+                    setColorFilter(p.textMuted)
+                    layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                })
+                setOnClickListener { startActivity(Intent(this@SettingsActivity, VaultActivity::class.java)) }
+            })
+            addView(settingSwitchRow(p, "Offer to save passwords",
+                "After you type a password, the keyboard asks \"Save login?\". Turning this on again also " +
+                    "clears the apps you said Never to.", Prefs.offerSavePasswords(this@SettingsActivity)) {
+                Prefs.setOfferSavePasswords(this@SettingsActivity, it)
+                if (it) Prefs.clearNeverSaveApps(this@SettingsActivity)
+            })
+        })
+
         // KEYBOARD SIZE: height and one-handed mode
         sheet.addView(sheetSectionTitle("KEYBOARD SIZE", p).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -2190,6 +2250,166 @@ class SettingsActivity : Activity() {
         }
         rebuild()
         return box
+    }
+
+    private fun settingSwitchRow(p: AppPalette, title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(4))
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@SettingsActivity).apply {
+                    text = title
+                    setTextColor(p.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+                addView(TextView(this@SettingsActivity).apply {
+                    text = sub
+                    setTextColor(p.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                })
+            })
+            addView(styledSwitch(p, checked, onChange))
+        }
+
+    /** Saved emails: offered as chips in email fields; add or remove them here. */
+    private fun savedEmailsEditor(p: AppPalette): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
+        fun rebuild() {
+            box.removeAllViews()
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = "Saved emails"
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = "Shown above the keys in email boxes: tap one to fill it. In an email box, type an email and tap + Save email."
+                        setTextColor(p.textMuted)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    })
+                })
+                addView(TextView(this@SettingsActivity).apply {
+                    text = "+ Add"
+                    setTextColor(p.brandStart)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = ThemePalette.selectableRounded(this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 10f)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    setOnClickListener { showAddEmailDialog(p) { rebuild() } }
+                })
+            })
+            Prefs.savedEmails(this).forEach { email ->
+                box.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.pillBg, radiusDp = 10f)
+                    setPadding(dp(12), dp(4), dp(4), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(8) }
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = email
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    addView(ImageView(this@SettingsActivity).apply {
+                        setImageResource(R.drawable.ic_close)
+                        setColorFilter(p.textMuted)
+                        setPadding(dp(9), dp(9), dp(9), dp(9))
+                        contentDescription = "Remove $email"
+                        background = ThemePalette.softCircle(Color.TRANSPARENT, p.divider)
+                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                        setOnClickListener {
+                            Prefs.setSavedEmails(this@SettingsActivity, Prefs.savedEmails(this@SettingsActivity) - email)
+                            rebuild()
+                        }
+                    })
+                })
+            }
+        }
+        rebuild()
+        return box
+    }
+
+    private fun showAddEmailDialog(p: AppPalette, onSaved: () -> Unit) {
+        val dialog = createBottomSheetDialog()
+        val input = EditText(this).apply {
+            hint = "you@example.com"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setTextColor(p.textPrimary)
+            setHintTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, stroke = p.cardBorder, radiusDp = 12f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val error = TextView(this).apply {
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            visibility = View.GONE
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+            addView(dragHandle(p))
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Add an email"
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(0, dp(12), 0, 0)
+            })
+            addView(input)
+            addView(error)
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Save"
+                gravity = Gravity.CENTER
+                setTextColor(p.onBrand)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 22f)
+                setPadding(0, dp(13), 0, dp(13))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(16) }
+                setOnClickListener {
+                    val email = input.text.toString().trim()
+                    val problem = when {
+                        !Regex("^[^@\\s]+@[^@\\s]+\\.[a-zA-Z]{2,}$").matches(email) -> "That doesn't look like an email address"
+                        !Prefs.addSavedEmail(this@SettingsActivity, email) -> "Already saved"
+                        else -> null
+                    }
+                    if (problem != null) {
+                        error.text = problem
+                        error.visibility = View.VISIBLE
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                }
+            })
+        }
+        applyBottomSheetInsets(sheet, dp(24))
+        dialog.setContentView(wrapInSheetScroll(sheet))
+        // Emails can also be saved from the keyboard while this is open: refresh the list either way.
+        dialog.setOnDismissListener { onSaved() }
+        dialog.show()
     }
 
     /** Asks for the two parts of a new entry; [onSave] gets them trimmed and non-empty. */
