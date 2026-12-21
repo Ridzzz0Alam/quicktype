@@ -235,6 +235,17 @@ object Prefs {
         sp(ctx).edit().putStringSet(KEY_LEARNED, updated).apply()
     }
 
+    /** Adds many words in one write (restoring a backup). Returns how many were new. */
+    fun addLearnedWords(ctx: Context, words: Collection<String>): Int {
+        val updated = learnedWords(ctx).toMutableSet()
+        val before = updated.size
+        val counts = counts(ctx).edit()
+        words.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.forEach { if (updated.add(it)) counts.remove(it) }
+        counts.apply()
+        sp(ctx).edit().putStringSet(KEY_LEARNED, updated).apply()
+        return updated.size - before
+    }
+
     fun removeLearnedWord(ctx: Context, word: String) {
         val updated = learnedWords(ctx).toMutableSet()
         if (!updated.remove(word.lowercase())) return
@@ -275,6 +286,10 @@ object Prefs {
 
     fun setSavedEmails(ctx: Context, list: List<String>) =
         sp(ctx).edit().putString("saved_emails", JSONArray(list.distinctBy { it.lowercase() }).toString()).apply()
+
+    /** When the last backup was made (0 = never). */
+    fun lastBackupAt(ctx: Context): Long = sp(ctx).getLong("last_backup_at", 0L)
+    fun setLastBackupAt(ctx: Context, at: Long) = sp(ctx).edit().putLong("last_backup_at", at).apply()
 
     /** Save a new email by itself when you leave an email box. */
     fun autoSaveEmails(ctx: Context): Boolean = sp(ctx).getBoolean("auto_save_emails", true)
@@ -481,7 +496,7 @@ object Prefs {
     fun hasCustomKeyboardSettings(ctx: Context): Boolean =
         showNumberRow(ctx) ||
             !doubleSpacePeriod(ctx) ||
-            !banglaKey(ctx) ||
+            keyboardLanguages(ctx) != setOf(KeyboardLanguage.BANGLA.code) ||
             !autocorrect(ctx) ||
             !wordSuggestions(ctx) ||
             !nextWordSuggestions(ctx) ||

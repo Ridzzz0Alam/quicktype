@@ -39,11 +39,15 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
   a typed start), "+ Save email" (saves what is in the box) and "Passwords". Managed in Keyboard Settings.
 - Vault: entries in one AES-GCM file in noBackupFilesDir; the Keystore key needs a fingerprint / screen
   lock unlock (valid 5 min; not invalidated by new fingerprints; removing the screen lock destroys it).
-  The keyboard keeps the list 2 min. The key button in the bottom bar, or "Fill from vault" in password
+  The keyboard keeps the list 2 min; opening the vault always asks for fingerprint / PIN (no shortcut
+  from an earlier or phone unlock), and Lock clears it. The key button in the bottom bar, or "Fill from vault" in password
   fields, opens the list over the keys (unlock screen first if locked). VaultActivity (FLAG_SECURE,
   closes when left) adds, edits, deletes and generates passwords. Not backed up yet (Drive backup next).
-- Auto-save: email / username / password boxes are read 700 ms after typing pauses (onUpdateSelection),
-  and on Enter and onFinishInputView. Leaving an email box saves a new email ("Saved ... to your emails"
+- Auto-save: email / username / password boxes are read on a background thread after each change
+  (onUpdateSelection; newest read only), and on the main thread only after a tap (Enter, a filled login,
+  Strong password). On leaving, the last reading counts only if the cursor hasn't moved since it
+  (otherwise it may be half-typed and is dropped). Browsers restart one view for every box on a page, so a
+  restart counts as leaving the box (only a password box restarting keeps its "from the vault" note). Leaving an email box saves a new email ("Saved ... to your emails"
   note in the next box). Leaving a password box (not filled from the vault, not QuickType itself, app not
   on the Never list) makes a "Save login for <App> (user)?" card in the strip for 5 min; the username is the
   last email/username box in the same app. Vault keeps HMAC tags (second Keystore key, no auth) so the
@@ -52,6 +56,16 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
   Password boxes also get "Strong password". Settings switches: "Save new emails by themselves",
   "Offer to save passwords" (turning it on clears the Never list). Web pages show the browser's name
   (e.g. Chrome) because a keyboard isn't told the site.
+
+**Backup** (`Backup.kt`, Keyboard Settings -> Backup)
+- One zip via ACTION_CREATE_DOCUMENT (the user picks Google Drive there; no Google sign-in, no OAuth):
+  quicktype-backup.json (emails, shortcuts, learned words, vault) + stickers/. The vault part is
+  PBKDF2-SHA256 (210k) + AES-GCM with a passphrase (8+ chars, typed twice); backing up passwords needs a
+  vault unlock first. Restore (ACTION_OPEN_DOCUMENT) merges: stickers by file name, emails, shortcuts by
+  key, words; then asks the passphrase, unlocks the vault and merges logins. API keys and clipboard
+  history are never included. Tested on the OnePlus to Downloads (17 MB, 200 stickers) and restored
+  (nothing doubled); the passwords part and a restore on a second phone are untested. Automatic Drive
+  sync (OAuth + drive.appdata) only if the user asks later.
 
 **Number pad** (`buildNumpad` in `QuickTypeKeyboardService.kt`)
 - Big phone-style grid (1-9, 0, - , . delete, enter). Opens by itself in number, phone and date
@@ -121,9 +135,8 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
-8b. (2026-12-18, end of day) Install v1.0 on the S23: wireless adb could not reach it, so copy
-    `~/Desktop/apk/QuickType-v1.0.apk` over, or re-pair adb. Then try the space-bar swipe and
-    reply ideas in real chat apps, and tune the swipe distance / cursor hold time if needed.
+8b. The S23 is still on v1.0 (wireless adb could not reach it on 2026-12-18). Install the latest
+    build there, then try reply ideas in real chat apps (the space-bar swipe is gone since 2026-12-21).
 8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
 8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.
 9. Stickers sometimes say "cannot share" in WhatsApp and Instagram, then work again later.
@@ -133,6 +146,14 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
    shows the send, the app's accepted types and every read of the sticker. 41 files do break
    WhatsApp's rules (10 still ones over 100 KB, 8 not 512x512); fix idea: re-encode still ones
    to 512x512 WebP under 100 KB, send animated rule-breakers as a normal image.
+9b. (2026-12-21) Vault, saved emails and backup: everything that doesn't need the owner's fingerprint
+    is tested on the OnePlus (Chrome test page, backup/restore to Downloads, fake-zip refusal, 123
+    hold drift). Still to try by the owner: save / fill / edit / delete a login with the fingerprint,
+    a backup with passwords to Google Drive, and restoring it (passphrase) on the S23. Rotating the
+    screen mid-backup is untested. Close the "QuickType test" tabs left in Chrome on the OnePlus.
+9c. Next languages: German and Spanish (add to `KeyboardLanguage`, plus a layout and word list each);
+    with 3+ languages, make the globe cycle through the ones turned on.
+9d. Automatic Google Drive sync (OAuth + drive.appdata) only if manual Back up turns out to be a hassle.
 10. Phonetic Bangla: tested in the try box on the OnePlus (typing, ।, backspace,
     suggestions, next words, switching back). Not yet tried in chat apps or on the S23.
 11. Bottom bar: settings gear + Translate globe (tap: languages, hold: voice

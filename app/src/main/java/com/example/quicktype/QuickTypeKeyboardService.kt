@@ -157,6 +157,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     /** A username-ish box (email, or a hint with user / login / phone): remembered for "Save login?". */
     private var isLoginNameField = false
     private var fieldPackage = ""
+    private var loginFieldId = 0
     /** What the email / username or password box holds, read shortly after typing stops. */
     private var capturedText: String? = null
     /** The password in this box came from the vault: don't offer to save it again. */
@@ -173,9 +174,14 @@ class QuickTypeKeyboardService : InputMethodService() {
     )
     private var loginOffer: LoginOffer? = null
 
-    private val captureFieldRunnable = Runnable { captureField() }
-    /** [captureFieldRunnable] is waiting: [capturedText] may be missing the last letters. */
-    private var captureScheduled = false
+    /**
+     * Reads email / username / password boxes off the main thread after each change (a read
+     * asks the app and can stall). Only the newest read runs; [fieldGen] drops results that
+     * arrive after the box changed.
+     */
+    private val fieldReader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val readSeq = java.util.concurrent.atomic.AtomicInteger()
+    private var fieldGen = 0
 
     /** The vault list over the keys (in [mediaHost]), while open. */
     private var vaultPanel: View? = null
@@ -417,7 +423,15 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        leaveField(canRead = false)
+        // A password box restarting (an app toggling "show password", say) keeps the note that its
+        // password came from the vault. Browsers restart one view for every box on a page, so
+        // otherwise a restart counts as leaving the box.
+        val samePasswordBox = restarting && isPasswordField && isPassword(info) &&
+            info.packageName == fieldPackage && info.fieldId == loginFieldId
+        val keepVaultNote = samePasswordBox && passwordFromVault
+        leaveField()
+        fieldGen++
+        loginFieldId = info.fieldId
         isPasswordField = isPassword(info)
         fieldAllowsWords = allowsWordFeatures(info)
         isEmailField = isEmail(info)
@@ -427,7 +441,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
         fieldPackage = info.packageName.orEmpty()
         capturedText = null
-        passwordFromVault = false
+        passwordFromVault = keepVaultNote
         // Field type only, never the text: shows why a field has no autocorrect/suggestions.
         android.util.Log.d(
             "QuickTypeField",
@@ -471,7 +485,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        leaveField(canRead = true)
+        leaveField()
         main.removeCallbacks(clearStatusRunnable)
         statusMessage = null
         statusSticky = false
@@ -491,12 +505,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        // Email, username and password boxes: read the text once typing pauses (not on every key).
-        if (isLoginNameField || isPasswordField) {
-            main.removeCallbacks(captureFieldRunnable)
-            main.postDelayed(captureFieldRunnable, CAPTURE_DELAY_MS)
-            captureScheduled = true
-        }
+        // Email, username and password boxes: read the text in the background.
+        if (isLoginNameField || isPasswordField) readFieldInBackground()
         selStart = newSelStart
         selEnd = newSelEnd
         // Asking the app for caps mode is a blocking call; while typing fast, selection
@@ -522,6 +532,9 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        loginOffer = null // holds a typed password
+        capturedText = null
+        fieldReader.shutdownNow()
         clipboard?.removePrimaryClipChangedListener(clipListener)
         suggestExecutor.shutdownNow()
         mediaPanel?.release()
@@ -1975,8 +1988,10 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         if (!aiReviewOpen() && !promptMode) {
             val offer = loginOffer
-            if (offer != null && SystemClock.elapsedRealtime() - offer.at < OFFER_MS) return showLoginOffer(offer)
-            loginOffer = null
+            if (offer != null && SystemClock.elapsedRealtime() - offer.at >= OFFER_MS) loginOffer = null
+            // In a password box (Confirm password, say) the fill / strong password chips come first;
+            // the offer shows in the next box or the next time the keyboard opens.
+            if (offer != null && loginOffer != null && !isPasswordField) return showLoginOffer(offer)
             if (isPasswordField) return showPasswordStrip()
             if (isEmailField) return showEmailStrip()
         }
@@ -3467,28 +3482,62 @@ class QuickTypeKeyboardService : InputMethodService() {
         ic.commitText(pw, 1)
         expectedCursor = -1
         passwordFromVault = false
+        captureNow()
         setStatus("Strong password typed. You'll be asked to save it")
     }
 
     /** Reads the email / username or password box (shortly after typing pauses, and on leaving it). */
+    private fun readFieldInBackground() {
+        val ic = currentInputConnection ?: return
+        val seq = readSeq.incrementAndGet()
+        val gen = fieldGen
+        fieldReader.execute {
+            if (seq != readSeq.get()) return@execute // a newer change is queued: read that instead
+            val before = runCatching { ic.getTextBeforeCursor(200, 0) }.getOrNull() ?: return@execute
+            val after = runCatching { ic.getTextAfterCursor(200, 0) }.getOrNull() ?: return@execute
+            main.post {
+                if (gen != fieldGen) return@post // the box changed meanwhile
+                capturedText = before.toString() + after.toString()
+                capturedCursor = before.length
+            }
+        }
+    }
+
+    /** Reads the box now, on the main thread: only after a tap (Enter, a filled login), never per key. */
     private fun captureField() {
-        main.removeCallbacks(captureFieldRunnable)
-        captureScheduled = false
         if (!isLoginNameField && !isPasswordField) return
         val ic = currentInputConnection
         val before = runCatching { ic?.getTextBeforeCursor(200, 0) }.getOrNull()
         val after = runCatching { ic?.getTextAfterCursor(200, 0) }.getOrNull()
-        if (before == null || after == null) {
-            capturedText = null // the box is gone: an older reading could be half-typed, so drop it
-            return
-        }
-        val text = before.toString() + after.toString()
-        capturedText = if (isPasswordField) text else text.trim()
-        if (isLoginNameField && capturedText!!.isNotEmpty()) {
-            loginUser = capturedText!!
-            loginUserApp = fieldPackage
-            loginUserAt = SystemClock.elapsedRealtime()
-        }
+        if (before == null || after == null) return // the box is gone: keep the last reading ([captureIsCurrent] checks it)
+        capturedText = before.toString() + after.toString()
+        capturedCursor = before.length
+    }
+
+    /** Where the cursor was when [capturedText] was read. */
+    private var capturedCursor = -1
+
+    /**
+     * True if [capturedText] still matches the box: the cursor hasn't moved since it was read
+     * (typing, deleting or pasting would have moved it). A stale reading could be half-typed.
+     */
+    private fun captureIsCurrent(): Boolean {
+        val text = capturedText ?: return false
+        return selStart == selEnd && selEnd == capturedCursor && capturedCursor <= text.length
+    }
+
+    /**
+     * Reads the box right after the keyboard itself put text in (a tap, not every key). The app
+     * reports the new cursor a moment later, so the reading counts as current from then on.
+     */
+    private fun captureNow() {
+        if (!isLoginNameField && !isPasswordField) return
+        captureField()
+        // Right now selEnd is still the old cursor; the reading is current at the new one.
+        val text = capturedText ?: return
+        capturedCursor = capturedCursor.coerceAtMost(text.length)
+        selStart = capturedCursor
+        selEnd = capturedCursor
     }
 
     /** A message for the next box (the one leaving can't show it any more). */
@@ -3498,20 +3547,20 @@ class QuickTypeKeyboardService : InputMethodService() {
      * The user is leaving a box: save a new email, or offer to save the password just typed.
      * Runs when the keyboard closes or moves to another box.
      */
-    private fun leaveField(canRead: Boolean) {
-        if (captureScheduled) {
-            if (canRead) {
-                captureField()
-            } else { // the new box is already connected: the old text can't be read any more
-                main.removeCallbacks(captureFieldRunnable)
-                captureScheduled = false
-                capturedText = null
-            }
-        }
-        val text = capturedText ?: return
+    private fun leaveField() {
+        // The box may be gone already, so nothing is read here: the last reading counts if
+        // nothing was typed since it; otherwise it may be half-typed and is dropped.
+        val text = capturedText?.takeIf { captureIsCurrent() }
         capturedText = null
-        if (isEmailField && EMAIL_REGEX.matches(text) && Prefs.autoSaveEmails(this)) {
-            if (Prefs.addSavedEmail(this, text)) pendingNote = "Saved $text to your emails"
+        if (text == null) return
+        val name = text.trim()
+        if (isLoginNameField && name.isNotEmpty()) {
+            loginUser = name
+            loginUserApp = fieldPackage
+            loginUserAt = SystemClock.elapsedRealtime()
+        }
+        if (isEmailField && EMAIL_REGEX.matches(name) && Prefs.autoSaveEmails(this)) {
+            if (Prefs.addSavedEmail(this, name)) pendingNote = "Saved $name to your emails"
         }
         if (isPasswordField && text.isNotEmpty() && !passwordFromVault && offerAllowed()) {
             val user = if (loginUserApp == fieldPackage && SystemClock.elapsedRealtime() - loginUserAt < OFFER_MS) loginUser else ""
@@ -3612,6 +3661,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         ic.commitText(email, 1)
         ic.endBatchEdit()
         expectedCursor = -1
+        captureNow()
     }
 
     private fun saveTypedEmail() {
@@ -3751,6 +3801,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             passwordFromVault = true
             loginOffer = null // an offer for a half-typed password from before the vault opened
         }
+        captureNow()
         if (close) hideMediaPanel()
     }
 
@@ -3770,7 +3821,6 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private companion object {
         const val MAX_CHARS = 10_000
-        const val CAPTURE_DELAY_MS = 700L
         /** How long a "Save login?" offer (and the username before it) stays. */
         const val OFFER_MS = 5 * 60 * 1000L
         val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[a-zA-Z]{2,}$")

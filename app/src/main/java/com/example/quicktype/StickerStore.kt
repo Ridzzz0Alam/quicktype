@@ -15,7 +15,7 @@ import java.security.MessageDigest
  */
 object StickerStore {
     const val AUTHORITY = "com.example.quicktype.stickers"
-    private const val MAX_BYTES = 20L * 1024 * 1024
+    const val MAX_BYTES = 20L * 1024 * 1024
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "stickers").apply { mkdirs() }
 
@@ -132,8 +132,8 @@ object StickerStore {
         if (saved) Outcome.ADDED else Outcome.FAILED
     }.getOrDefault(Outcome.FAILED)
 
-    /** Works out the real image type from the file's first bytes. */
-    private fun sniff(file: File): String? {
+    /** Works out the real image type from the file's first bytes (gif, png, webp, jpg), or null. */
+    fun sniff(file: File): String? {
         val h = ByteArray(12)
         val n = file.inputStream().use { it.read(h) }
         if (n < 12) return null

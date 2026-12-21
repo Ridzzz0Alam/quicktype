@@ -44,8 +44,9 @@ object Vault {
     /** How long the keyboard keeps the decrypted list after an unlock. */
     private const val CACHE_MS = 2 * 60 * 1000L
 
-    private var cache: List<VaultEntry>? = null
-    private var cacheUntil = 0L
+    // Read from the keyboard / settings UI thread and from backup threads.
+    @Volatile private var cache: List<VaultEntry>? = null
+    @Volatile private var cacheUntil = 0L
 
     /** Set when the keyboard asked for an unlock: open the vault list when the keyboard comes back. */
     @Volatile var keyboardWantsList = false
@@ -54,11 +55,13 @@ object Vault {
     fun deviceSecure(ctx: Context): Boolean =
         (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceSecure
 
+    @Synchronized
     fun unlockedEntries(): List<VaultEntry>? {
         if (SystemClock.elapsedRealtime() > cacheUntil) cache = null
         return cache
     }
 
+    @Synchronized
     fun lock() {
         cache = null
         cacheUntil = 0L
@@ -68,6 +71,7 @@ object Vault {
      * Decrypts the vault and keeps it for [CACHE_MS]. Call right after the user unlocked.
      * Throws [UserNotAuthenticatedException] when the unlock has run out.
      */
+    @Synchronized
     fun open(ctx: Context): List<VaultEntry> {
         val list = read(ctx)
         cache = list
@@ -76,6 +80,7 @@ object Vault {
     }
 
     /** Encrypts and saves [list]. Throws [UserNotAuthenticatedException] when the unlock has run out. */
+    @Synchronized
     fun save(ctx: Context, list: List<VaultEntry>) {
         val arr = JSONArray()
         list.forEach {
@@ -100,6 +105,7 @@ object Vault {
             return emptyList()
         }
         val data = file.readBytes()
+        if (data.size < 12 + 16) error("The vault file is damaged") // IV + GCM tag at least
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
         val json = String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
@@ -159,7 +165,8 @@ object Vault {
         val users = list.map { tag(it.app, it.username, null) }.toSet()
         val apps = list.map { it.app }.filter { it.isNotEmpty() }.toSet()
         ctx.getSharedPreferences("vault_tags", Context.MODE_PRIVATE).edit()
-            .putStringSet("full", full).putStringSet("users", users).putStringSet("apps", apps).apply()
+            .putStringSet("full", full).putStringSet("users", users).putStringSet("apps", apps)
+            .putInt("count", list.size).apply()
     }
 
     private fun tags(ctx: Context, name: String): Set<String> =
@@ -170,6 +177,9 @@ object Vault {
     fun known(ctx: Context, app: String, username: String, password: String): Known = runCatching {
         when {
             tag(app, username, password) in tags(ctx, "full") -> Known.SAME
+            // In a browser the same email is often used on many sites, and a keyboard isn't told
+            // the site: a different password there is a new login, not a changed one.
+            isBrowser(app) -> Known.NEW
             tag(app, username, null) in tags(ctx, "users") -> Known.OTHER_PASSWORD
             else -> Known.NEW
         }
@@ -196,15 +206,55 @@ object Vault {
      * Saves [entry] (from the keyboard's "Save login?" card): replaces the login for the same app
      * and username, or adds it. Needs the vault unlocked.
      */
+    @Synchronized
     fun addOrUpdate(ctx: Context, entry: VaultEntry) {
-        val list = unlockedEntries() ?: open(ctx)
-        val same = list.firstOrNull { it.app == entry.app && it.username.equals(entry.username, ignoreCase = true) }
-        val updated = if (same != null) {
-            list.map { if (it.id == same.id) same.copy(password = entry.password) else it }
-        } else {
-            list + entry
+        mergeAll(ctx, listOf(entry))
+    }
+
+    /** Browsers: one app for every website, so logins there are told apart by their title too. */
+    private val BROWSERS = setOf(
+        "com.android.chrome", "com.chrome.beta", "com.brave.browser", "org.mozilla.firefox",
+        "com.sec.android.app.sbrowser", "com.microsoft.emmx", "com.opera.browser", "com.opera.mini.native",
+        "com.duckduckgo.mobile.android", "com.vivaldi.browser", "com.kiwibrowser.browser",
+        "com.heytap.browser", "com.android.browser", "org.chromium.chrome",
+    )
+
+    fun isBrowser(app: String) = app in BROWSERS
+
+    /**
+     * The same login: same app and username. In a browser (or with no app) the title must
+     * match too, because one browser holds logins for many sites.
+     */
+    private fun sameLogin(a: VaultEntry, b: VaultEntry): Boolean =
+        a.app == b.app && a.username.equals(b.username, ignoreCase = true) &&
+            (a.app.isNotEmpty() && !isBrowser(a.app) || a.title.equals(b.title, ignoreCase = true))
+
+    /** True once the vault holds at least one login (known without unlocking). */
+    fun hasData(ctx: Context): Boolean =
+        ctx.getSharedPreferences("vault_tags", Context.MODE_PRIVATE).getInt("count", -1).let { n ->
+            if (n >= 0) n > 0 else File(ctx.noBackupFilesDir, FILE).exists() // saved before the count existed
         }
-        save(ctx, updated)
+
+    /**
+     * Adds logins (from a backup, or the keyboard's Save card): the same login gets the new
+     * password, the rest are added. Returns how many were added or changed. Needs an unlock.
+     */
+    @Synchronized
+    fun mergeAll(ctx: Context, incoming: List<VaultEntry>): Int {
+        var list = unlockedEntries() ?: open(ctx)
+        var changed = 0
+        incoming.forEach { e ->
+            val same = list.firstOrNull { sameLogin(it, e) }
+            when {
+                same == null -> { list = list + e; changed++ }
+                same.password != e.password -> {
+                    list = list.map { if (it.id == same.id) same.copy(password = e.password) else it }
+                    changed++
+                }
+            }
+        }
+        if (changed > 0) save(ctx, list)
+        return changed
     }
 
     /** A login waiting to be saved once the user unlocks ([VaultUnlockActivity] saves it). */

@@ -101,6 +101,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        backupWantsPasswords = savedInstanceState?.getBoolean("backup_wants_passwords") ?: false
         setContentView(R.layout.activity_settings)
         listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS).forEach {
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(it), false, imeObserver)
@@ -1869,6 +1870,14 @@ class SettingsActivity : Activity() {
         })
         sheet.addView(stickerSection(p))
 
+        // BACKUP: one file saved to Google Drive (or anywhere) through Android's save screen
+        sheet.addView(sheetSectionTitle("BACKUP", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(20) }
+        })
+        sheet.addView(backupCard(p))
+
         // 2. SOUND section (3x2 grid matching Design/07.jpg)
         val soundHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3118,6 +3127,11 @@ class SettingsActivity : Activity() {
         private const val REQ_MIC = 1
         private const val REQ_STICKERS = 2
         private const val REQ_STICKER_FOLDER = 3
+        private const val REQ_BACKUP_UNLOCK = 10
+        private const val REQ_BACKUP_SAVE = 11
+        private const val REQ_RESTORE_OPEN = 12
+        private const val REQ_RESTORE_UNLOCK = 13
+        private val BACKUP_REQUESTS = setOf(REQ_BACKUP_UNLOCK, REQ_BACKUP_SAVE, REQ_RESTORE_OPEN, REQ_RESTORE_UNLOCK)
         /** Where WhatsApp keeps received stickers: the folder picker opens here if it exists. */
         private const val WHATSAPP_STICKERS = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers"
         private const val SAME_AS_MAIN_MODEL = "Same as main model"
@@ -3194,6 +3208,7 @@ class SettingsActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode in BACKUP_REQUESTS) return onBackupResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
         if (requestCode != REQ_STICKERS && requestCode != REQ_STICKER_FOLDER) return
         val tree = if (requestCode == REQ_STICKER_FOLDER) data.data ?: return else null
@@ -3218,6 +3233,396 @@ class SettingsActivity : Activity() {
                 refreshStickerGrid?.invoke()
             }
         }.start()
+    }
+
+    // ---------------------------------------------------------------- backup
+
+    private var backupStatus: TextView? = null
+    private val backupButtons = mutableListOf<TextView>()
+    /** A backup or restore is running: the buttons wait. */
+    private var backupBusy = false
+        set(value) {
+            field = value
+            backupButtons.forEach { it.isEnabled = !value; it.alpha = if (value) 0.5f else 1f }
+        }
+    /** The user asked for passwords in the backup: never quietly make one without them. */
+    private var backupWantsPasswords = false
+    private var restoreSummary: String? = null
+
+    /**
+     * The passphrase and logins between the steps of a backup or restore (unlock, file picker).
+     * Kept outside the activity so they survive it being rebuilt (rotation, split screen), and
+     * never written to saved state, which can end up on disk. Cleared as soon as they are used.
+     */
+    private object BackupSession {
+        @Volatile var passphrase: String? = null
+        @Volatile var entries: List<VaultEntry>? = null
+        @Volatile var restoreEntries: List<VaultEntry>? = null
+        fun clear() { passphrase = null; entries = null; restoreEntries = null }
+    }
+
+    private fun setBackupStatus(text: String) {
+        backupStatus?.text = text
+    }
+
+    private fun alive() = !isFinishing && !isDestroyed
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("backup_wants_passwords", backupWantsPasswords)
+    }
+
+    private fun lastBackupText(): String {
+        val at = Prefs.lastBackupAt(this)
+        return if (at == 0L) "No backup yet" else "Last backup: ${relativeTime(at)}"
+    }
+
+    private fun backupCard(p: AppPalette): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+        setPadding(dp(14), dp(12), dp(14), dp(14))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) }
+        addView(TextView(this@SettingsActivity).apply {
+            text = "Back up to Google Drive"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        addView(TextView(this@SettingsActivity).apply {
+            text = "Stickers, GIFs, emails, shortcuts, dictionary and passwords in one file. " +
+                "Pick Drive in the save screen. API keys stay on the phone."
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        })
+        addView(TextView(this@SettingsActivity).apply {
+            text = restoreSummary ?: lastBackupText()
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(8), 0, 0)
+            backupStatus = this
+        })
+        backupButtons.clear()
+        addView(LinearLayout(this@SettingsActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            addView(backupButton(p, "Back up", filled = true) { if (!backupBusy) showBackupSheet(p) }.also { backupButtons += it },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+            addView(backupButton(p, "Restore", filled = false) { if (!backupBusy) openRestoreFile() }.also { backupButtons += it },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+            backupBusy = backupBusy // grey out the new buttons if a job is still running
+        })
+    }
+
+    private fun backupButton(p: AppPalette, label: String, filled: Boolean, onClick: () -> Unit) = TextView(this).apply {
+        text = label
+        gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, dp(12), 0, dp(12))
+        if (filled) {
+            setTextColor(p.onBrand)
+            background = ThemePalette.orangeGradient(this@SettingsActivity, p, radiusDp = 22f)
+        } else {
+            setTextColor(p.brandStart)
+            background = ThemePalette.selectableRounded(this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 22f)
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun passphraseField(p: AppPalette, hintText: String) = EditText(this).apply {
+        hint = hintText
+        isSingleLine = true
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        setTextColor(p.textPrimary)
+        setHintTextColor(p.textMuted)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, stroke = p.cardBorder, radiusDp = 12f)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) }
+    }
+
+    private fun sheetTitle(p: AppPalette, text: String, sub: String): List<View> = listOf(
+        TextView(this).apply {
+            this.text = text
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(12), 0, 0)
+        },
+        TextView(this).apply {
+            this.text = sub
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(4), 0, 0)
+        },
+    )
+
+    /** Step 1 of a backup: passwords in or out, and the passphrase that locks them. */
+    private fun showBackupSheet(p: AppPalette) {
+        val dialog = createBottomSheetDialog()
+        val vaultLocked = Vault.hasData(this) && !Vault.deviceSecure(this)
+        val hasVault = Vault.hasData(this) && !vaultLocked
+        val pass1 = passphraseField(p, "Backup passphrase (8+ characters)")
+        val pass2 = passphraseField(p, "Type it again")
+        val error = TextView(this).apply {
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            visibility = View.GONE
+        }
+        var include = hasVault
+        val passBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(pass1)
+            addView(pass2)
+            addView(TextView(this@SettingsActivity).apply {
+                text = "You'll need this passphrase to restore your passwords. Nobody can recover it if it's lost."
+                setTextColor(p.textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, dp(6), 0, 0)
+            })
+            visibility = if (include) View.VISIBLE else View.GONE
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+            addView(dragHandle(p))
+            sheetTitle(p, "Back up", "Next, choose Google Drive (or another place) in the save screen.").forEach { addView(it) }
+            if (hasVault) {
+                addView(settingSwitchRow(p, "Include passwords", "Locked with a passphrase you choose", include) {
+                    include = it
+                    passBox.visibility = if (it) View.VISIBLE else View.GONE
+                })
+                addView(passBox)
+            } else {
+                addView(TextView(this@SettingsActivity).apply {
+                    text = if (vaultLocked) {
+                        "Your vault can't be opened without a screen lock, so passwords can't be in this backup."
+                    } else {
+                        "Your vault is empty, so no passwords will be in this backup."
+                    }
+                    setTextColor(p.textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setPadding(0, dp(10), 0, 0)
+                })
+            }
+            addView(error)
+            addView(backupButton(p, "Next", filled = true) {
+                val a = pass1.text.toString()
+                val problem = when {
+                    !include -> null
+                    a.length < 8 -> "Use at least 8 characters"
+                    a != pass2.text.toString() -> "The two passphrases are different"
+                    else -> null
+                }
+                if (problem != null) {
+                    error.text = problem
+                    error.visibility = View.VISIBLE
+                    return@backupButton
+                }
+                dialog.dismiss()
+                BackupSession.clear()
+                BackupSession.passphrase = if (include) a else null
+                backupWantsPasswords = include
+                if (include) {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(this@SettingsActivity, VaultUnlockActivity::class.java), REQ_BACKUP_UNLOCK)
+                } else {
+                    pickBackupPlace()
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(16) }
+            })
+        }
+        applyBottomSheetInsets(sheet, dp(24))
+        dialog.setContentView(wrapInSheetScroll(sheet))
+        dialog.show()
+    }
+
+    private fun pickBackupPlace() {
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "QuickType-backup-$day.zip")
+        }
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(intent, REQ_BACKUP_SAVE) }
+            .onFailure {
+                BackupSession.clear()
+                backupWantsPasswords = false
+                setBackupStatus("No app to save files with")
+            }
+    }
+
+    private fun openRestoreFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+        }
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(intent, REQ_RESTORE_OPEN) }
+            .onFailure { setBackupStatus("No app to open files with") }
+    }
+
+    private fun onBackupResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_RESTORE_UNLOCK) setBackupStatus("Passwords not restored: the vault wasn't unlocked")
+            BackupSession.clear()
+            backupWantsPasswords = false
+            return
+        }
+        when (requestCode) {
+            REQ_BACKUP_UNLOCK -> {
+                BackupSession.entries = Vault.unlockedEntries().orEmpty()
+                pickBackupPlace()
+            }
+            REQ_BACKUP_SAVE -> {
+                val uri = data?.data
+                val pass = BackupSession.passphrase
+                val entries = BackupSession.entries
+                val wanted = backupWantsPasswords
+                BackupSession.clear()
+                backupWantsPasswords = false
+                if (uri == null) return
+                if (wanted && (pass == null || entries == null)) {
+                    // QuickType was closed in between and the unlocked logins are gone.
+                    runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }
+                    setBackupStatus("Backup stopped: passwords weren't ready. Tap Back up again")
+                    return
+                }
+                backupBusy = true
+                setBackupStatus("Backing up...")
+                Thread {
+                    val result = runCatching { Backup.write(this, uri, if (wanted) entries else null, if (wanted) pass else null) }
+                    runOnUiThread {
+                        backupBusy = false
+                        if (!alive()) return@runOnUiThread
+                        restoreSummary = null
+                        result.onSuccess {
+                            Prefs.setLastBackupAt(this, System.currentTimeMillis())
+                            val pw = if (wanted) ", ${entries.orEmpty().size} passwords" else ""
+                            setBackupStatus("Backed up: ${StickerStore.count(this)} stickers and GIFs$pw")
+                        }.onFailure { setBackupStatus("Backup failed: ${it.message ?: it.javaClass.simpleName}") }
+                    }
+                }.start()
+            }
+            REQ_RESTORE_OPEN -> {
+                val uri = data?.data ?: return
+                backupBusy = true
+                setBackupStatus("Restoring...")
+                Thread {
+                    val result = runCatching { Backup.read(this, uri) }
+                    runOnUiThread {
+                        backupBusy = false
+                        if (!alive()) return@runOnUiThread
+                        result.onSuccess { r ->
+                            refreshStickerGrid?.invoke()
+                            restoreSummary = if (r.stickers + r.emails + r.shortcuts + r.words == 0) {
+                                "Everything in this backup is already on this phone"
+                            } else {
+                                "Restored ${r.stickers} stickers and GIFs, ${r.emails} emails, " +
+                                    "${r.shortcuts} shortcuts and ${r.words} words"
+                            }
+                            setBackupStatus(restoreSummary!!)
+                            if (r.vault != null) showRestorePasswordsSheet(palette, r.vault, r.vaultCount)
+                        }.onFailure { setBackupStatus("Restore failed: ${it.message ?: it.javaClass.simpleName}") }
+                    }
+                }.start()
+            }
+            REQ_RESTORE_UNLOCK -> {
+                val entries = BackupSession.restoreEntries
+                BackupSession.clear()
+                if (entries == null) {
+                    setBackupStatus("Passwords not restored: QuickType was closed in between. Tap Restore again")
+                    return
+                }
+                backupBusy = true
+                Thread {
+                    val result = runCatching { Vault.mergeAll(this, entries) }
+                    runOnUiThread {
+                        backupBusy = false
+                        if (!alive()) return@runOnUiThread
+                        val base = restoreSummary ?: "Restored"
+                        restoreSummary = result.fold(
+                            onSuccess = { n -> if (n == 0) "$base. Passwords: all already saved" else "$base. Passwords added or updated: $n" },
+                            onFailure = { "$base. Couldn't restore passwords: ${it.javaClass.simpleName}" },
+                        )
+                        setBackupStatus(restoreSummary!!)
+                    }
+                }.start()
+            }
+        }
+    }
+
+    /** Restore, step 2: the passphrase that opens the backup's passwords. */
+    private fun showRestorePasswordsSheet(p: AppPalette, vault: org.json.JSONObject, count: Int) {
+        val dialog = createBottomSheetDialog()
+        val pass = passphraseField(p, "Backup passphrase")
+        val error = TextView(this).apply {
+            setTextColor(p.brandStart)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            visibility = View.GONE
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+            addView(dragHandle(p))
+            sheetTitle(p, "Restore passwords", "This backup has $count password${if (count == 1) "" else "s"}. Type the passphrase you chose when you made it.").forEach { addView(it) }
+            addView(pass)
+            addView(error)
+            val open = backupButton(p, "Restore passwords", filled = true) {}
+            open.setOnClickListener {
+                if (!Vault.deviceSecure(this@SettingsActivity)) {
+                    error.text = "Set a screen lock in Android settings first: the vault needs one"
+                    error.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                val text = pass.text.toString()
+                open.isEnabled = false
+                open.text = "Checking..."
+                Thread {
+                    val result = runCatching { Backup.decryptVault(vault, text) }
+                    runOnUiThread {
+                        open.isEnabled = true
+                        open.text = "Restore passwords"
+                        if (!alive()) return@runOnUiThread
+                        result.onSuccess { list ->
+                            dialog.dismiss()
+                            BackupSession.restoreEntries = list
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(Intent(this@SettingsActivity, VaultUnlockActivity::class.java), REQ_RESTORE_UNLOCK)
+                        }.onFailure {
+                            error.text = if (it is Backup.WrongPassphrase) "That passphrase doesn't open this backup" else "Couldn't read the passwords"
+                            error.visibility = View.VISIBLE
+                        }
+                    }
+                }.start()
+            }
+            addView(open.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(16) }
+            })
+            addView(backupButton(p, "Skip passwords", filled = false) { dialog.dismiss() }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            })
+        }
+        applyBottomSheetInsets(sheet, dp(24))
+        dialog.setContentView(wrapInSheetScroll(sheet))
+        dialog.show()
     }
 
     /** Decodes sticker thumbnails off the UI thread, two at a time, and keeps recent ones. */

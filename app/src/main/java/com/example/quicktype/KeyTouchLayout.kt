@@ -164,7 +164,7 @@ class KeyTouchLayout @JvmOverloads constructor(
                         pointers.removeAt(i)
                     }
                 }
-                finished.asReversed().forEach { (id, key) -> actionOf(key)?.let { finish(id, key, it) } }
+                finished.asReversed().forEach { (id, key) -> actionOf(key)?.let { finish(id, key, it, rolling = true) } }
                 endGesture()
                 val idx = ev.actionIndex
                 val key = findKey(ev.getX(idx), ev.getY(idx)) ?: return true
@@ -187,6 +187,7 @@ class KeyTouchLayout @JvmOverloads constructor(
                     val x = ev.getX(i)
                     val y = ev.getY(i)
                     if (id == gesturePointer) {
+                        if (holdFired) continue // held long enough ("123"): a small drift must not cancel it
                         if (popupKey != null) { // picking an accent
                             selectPopupAt(x)
                             continue
@@ -270,7 +271,7 @@ class KeyTouchLayout @JvmOverloads constructor(
      * A finger is done with [key]: type the picked accent, or nothing after a cursor slide,
      * or the key itself. Must run before [endGesture] (it reads the popup / slide state).
      */
-    private fun finish(pointerId: Int, key: View, action: KeyAction) {
+    private fun finish(pointerId: Int, key: View, action: KeyAction, rolling: Boolean = false) {
         val isGesture = pointerId == gesturePointer
         when {
             isGesture && popupKey === key -> {
@@ -280,8 +281,10 @@ class KeyTouchLayout @JvmOverloads constructor(
             }
             isGesture && holdFired -> {
                 release(key, action, commit = false)
-                // Posted: the hold action rebuilds the keys, which must not happen mid-touch.
-                action.onHold?.let { post(it) }
+                // Another finger landed while holding: that tap wins, and the hold is dropped
+                // (its action rebuilds the keys, which would swallow the new tap).
+                // Otherwise posted: the hold action must not rebuild the keys mid-touch.
+                if (!rolling) action.onHold?.let { post(it) }
             }
             isGesture && sliding -> release(key, action, commit = false)
             isGesture && swiping -> release(key, action, commit = true) // a quick flick: just a tap

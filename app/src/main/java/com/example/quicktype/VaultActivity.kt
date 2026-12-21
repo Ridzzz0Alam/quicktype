@@ -30,8 +30,10 @@ class VaultActivity : Activity() {
     private lateinit var p: AppPalette
     private lateinit var list: LinearLayout
     private var entries: List<VaultEntry> = emptyList()
-    /** A change waiting for a fresh unlock (the last one ran out). */
+    /** A change waiting for a fresh unlock (the last one ran out), and what to do once saved. */
     private var pendingSave: List<VaultEntry>? = null
+    private var pendingDone: (() -> Unit)? = null
+    private var openDialog: Dialog? = null
     private var unlocked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,10 +41,20 @@ class VaultActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         p = ThemePalette.resolve(this)
         window.decorView.setBackgroundColor(p.screenBg)
+        window.statusBarColor = p.screenBg
+        window.navigationBarColor = p.screenBg
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (p.isDark) 0 else mask, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (p.isDark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(40), dp(20), dp(24))
+            setPadding(dp(20), dp(24), dp(20), dp(24))
             addView(TextView(this@VaultActivity).apply {
                 text = "Password vault"
                 setTextColor(p.textPrimary)
@@ -62,7 +74,15 @@ class VaultActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(12) })
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        setContentView(ScrollView(this).apply {
+            addView(root)
+            // Keep clear of the status bar, camera cutout and gesture bar.
+            setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+                insets
+            }
+        })
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(this, VaultUnlockActivity::class.java), REQUEST_OPEN)
     }
@@ -72,12 +92,21 @@ class VaultActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) {
             if (requestCode == REQUEST_OPEN) finish()
+            if (requestCode == REQUEST_SAVE) {
+                // Not saved: the edit sheet is still open with the changes, so nothing is lost.
+                pendingSave = null
+                pendingDone = null
+                Toast.makeText(this, "Not saved: unlock to save", Toast.LENGTH_SHORT).show()
+            }
             return
         }
         unlocked = true
         entries = Vault.unlockedEntries().orEmpty()
-        if (requestCode == REQUEST_SAVE) pendingSave?.let { save(it) }
+        val list = pendingSave
+        val done = pendingDone
         pendingSave = null
+        pendingDone = null
+        if (requestCode == REQUEST_SAVE && list != null) save(list, done)
         render()
     }
 
@@ -87,13 +116,22 @@ class VaultActivity : Activity() {
         if (unlocked && !isChangingConfigurations && pendingSave == null) finish()
     }
 
-    private fun save(newList: List<VaultEntry>) {
+    override fun onDestroy() {
+        openDialog?.dismiss()
+        openDialog = null
+        super.onDestroy()
+    }
+
+    /** Saves [newList]; [onDone] runs once it is saved (after a fresh unlock if one is needed). */
+    private fun save(newList: List<VaultEntry>, onDone: (() -> Unit)? = null) {
         try {
             Vault.save(this, newList)
             entries = newList
             render()
+            onDone?.invoke()
         } catch (e: UserNotAuthenticatedException) {
             pendingSave = newList
+            pendingDone = onDone
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(this, VaultUnlockActivity::class.java), REQUEST_SAVE)
         } catch (e: Exception) {
@@ -139,6 +177,8 @@ class VaultActivity : Activity() {
     /** Add (entry = null) or edit one login in a sheet. */
     private fun editEntry(entry: VaultEntry?) {
         val dialog = Dialog(this)
+        openDialog = dialog
+        dialog.setOnDismissListener { if (openDialog === dialog) openDialog = null }
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -216,19 +256,52 @@ class VaultActivity : Activity() {
                     return@button
                 }
                 val updated = VaultEntry(entry?.id ?: java.util.UUID.randomUUID().toString(), t, user.text.toString().trim(), pw, entry?.app.orEmpty())
-                save(entries.filter { it.id != updated.id } + updated)
-                dialog.dismiss()
+                // The sheet closes only once it is saved: if the unlock is cancelled, the changes stay.
+                save(entries.filter { it.id != updated.id } + updated) { dialog.dismiss() }
             }, rowParams(top = 16))
             if (entry != null) {
                 addView(button("Delete", primary = false) {
-                    save(entries.filter { it.id != entry.id })
-                    dialog.dismiss()
+                    confirmDelete(entry) { save(entries.filter { it.id != entry.id }) { dialog.dismiss() } }
                 }, rowParams())
             }
         }
         dialog.setContentView(ScrollView(this).apply { addView(sheet) })
         dialog.window?.setLayout(
             (resources.displayMetrics.widthPixels * 0.92f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        dialog.show()
+    }
+
+    private fun confirmDelete(entry: VaultEntry, onConfirm: () -> Unit) {
+        val dialog = Dialog(this)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        dialog.setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@VaultActivity, fill = p.sheetBg, radiusDp = 24f)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            addView(TextView(this@VaultActivity).apply {
+                text = "Delete ${entry.title}?"
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(TextView(this@VaultActivity).apply {
+                text = "This login is removed from the vault. It can't be undone."
+                setTextColor(p.textMuted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(0, dp(6), 0, 0)
+            })
+            addView(button("Delete", primary = true) {
+                dialog.dismiss()
+                onConfirm()
+            }, rowParams(top = 16))
+            addView(button("Cancel", primary = false) { dialog.dismiss() }, rowParams())
+        })
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.85f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT,
         )
         dialog.show()
     }

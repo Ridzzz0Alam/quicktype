@@ -26,11 +26,12 @@ class VaultUnlockActivity : Activity() {
             fail("Set a screen lock (PIN, pattern or password) in Android settings first")
             return
         }
-        if (tryOpen(quiet = true)) return
+        // Always ask, even if the key is still usable from an earlier unlock (or from unlocking
+        // the phone itself): opening the vault must take a fingerprint or PIN every time.
         if (Build.VERSION.SDK_INT >= 29) showBiometricPrompt() else showDeviceCredential()
     }
 
-    /** Opens the vault if the last unlock is still fresh. Returns true when this screen is done. */
+    /** Opens the vault right after a successful prompt. Returns true when this screen is done. */
     private fun tryOpen(quiet: Boolean): Boolean = try {
         Vault.open(this)
         Vault.pendingSave?.let {
