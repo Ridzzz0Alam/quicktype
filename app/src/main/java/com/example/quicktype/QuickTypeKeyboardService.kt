@@ -309,7 +309,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnKbTranslate.setOnClickListener {
             performKeyHaptic(it)
             click(KeyKind.STANDARD)
-            if (!banglaKeyOn) return@setOnClickListener setStatus("Turn on Bangla in Keyboard Settings first")
+            if (!banglaKeyOn) return@setOnClickListener setStatus("Only English is on: add a language in Keyboard Settings")
             toggleBangla()
         }
         btnKbTranslate.setOnLongClickListener {
@@ -875,7 +875,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         row4.addView(makeTextKey(",", 1f, keyH) { commit(",") })
         val bnTyping = banglaTyping()
         row4.addView(makeTextKey(
-            if (bnTyping) "বাংলা" else "quicktype", 3.4f, keyH, sound = KeyKind.SPACE,
+            if (bnTyping) KeyboardLanguage.BANGLA.spaceLabel else KeyboardLanguage.ENGLISH.spaceLabel, 3.4f, keyH, sound = KeyKind.SPACE,
             onSlide = { steps -> moveCursor(steps) },
             slideNeedsHold = true,
         ) { typeSpace() }.apply {

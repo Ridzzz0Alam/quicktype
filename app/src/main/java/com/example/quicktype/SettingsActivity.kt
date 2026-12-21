@@ -1669,12 +1669,6 @@ class SettingsActivity : Activity() {
         ))
         typingCard.addView(divider())
         typingCard.addView(typingRow(
-            R.drawable.ic_globe, "Bangla key",
-            mutedText("Banglish to বাংলা with the globe"),
-            styledSwitch(p, Prefs.banglaKey(this)) { Prefs.setBanglaKey(this, it) },
-        ))
-        typingCard.addView(divider())
-        typingCard.addView(typingRow(
             R.drawable.ic_check, "Autocorrect",
             mutedText("Fix typos on space"),
             styledSwitch(p, Prefs.autocorrect(this)) { Prefs.setAutocorrect(this, it) },
@@ -1738,6 +1732,39 @@ class SettingsActivity : Activity() {
             setOnClickListener { showKeyboardTipsSheet(p) }
         })
         sheet.addView(typingCard)
+
+        // LANGUAGES: English is always on; the globe switches between the ones turned on
+        sheet.addView(sheetSectionTitle("LANGUAGES", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(20) }
+        })
+        sheet.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            setPadding(dp(14), dp(4), dp(14), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            KeyboardLanguage.values().forEachIndexed { i, lang ->
+                if (i > 0) addView(divider())
+                val trailing: View = if (lang == KeyboardLanguage.ENGLISH) {
+                    TextView(this@SettingsActivity).apply {
+                        text = "On"
+                        setTextColor(p.textMuted)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    }
+                } else {
+                    styledSwitch(p, lang.code in Prefs.keyboardLanguages(this@SettingsActivity)) {
+                        Prefs.setKeyboardLanguageOn(this@SettingsActivity, lang.code, it)
+                    }
+                }
+                addView(typingRow(R.drawable.ic_globe, lang.label, mutedText(lang.about), trailing))
+            }
+            addView(mutedText("Tap the globe under the keys to switch between the languages that are on.").apply {
+                setPadding(0, dp(4), 0, dp(10))
+            })
+        })
 
         // TEXT SHORTCUTS: ";mail" + space -> saved text
         sheet.addView(sheetSectionTitle("TEXT SHORTCUTS", p).apply {

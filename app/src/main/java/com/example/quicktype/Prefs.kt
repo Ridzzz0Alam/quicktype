@@ -37,6 +37,15 @@ data class SessionEntry(
  * Small wrapper around SharedPreferences for all user settings, keyboard customization,
  * stats counters, and recent session history.
  */
+/**
+ * A language the keyboard can type, switched with the globe. English is always on.
+ * To add one (German, Spanish...): add it here, then give it a layout and word list.
+ */
+enum class KeyboardLanguage(val code: String, val label: String, val spaceLabel: String, val about: String) {
+    ENGLISH("en", "English", "quicktype", "Always on"),
+    BANGLA("bn", "Bangla", "বাংলা", "Type Banglish (ami valo achi), get বাংলা (আমি ভালো আছি)"),
+}
+
 object Prefs {
     private const val FILE = "settings"
     private const val KEY_PROVIDER = "provider"
@@ -157,10 +166,22 @@ object Prefs {
     fun setKeyStyle(ctx: Context, style: KeyStyle) =
         sp(ctx).edit().putString(KEY_STYLE, style.name).apply()
 
-    /** Show the globe key that switches between English and phonetic Bangla. */
-    fun banglaKey(ctx: Context): Boolean = sp(ctx).getBoolean("bangla_key", true)
+    /**
+     * The keyboard languages turned on besides English (codes from [KeyboardLanguage]).
+     * The globe switches between English and these. Before this list existed, one "bangla_key"
+     * switch did the job, so its value is the starting point.
+     */
+    fun keyboardLanguages(ctx: Context): Set<String> =
+        sp(ctx).getStringSet("kb_languages", null)
+            ?: if (sp(ctx).getBoolean("bangla_key", true)) setOf(KeyboardLanguage.BANGLA.code) else emptySet()
 
-    fun setBanglaKey(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("bangla_key", on).apply()
+    fun setKeyboardLanguageOn(ctx: Context, code: String, on: Boolean) {
+        val now = keyboardLanguages(ctx)
+        sp(ctx).edit().putStringSet("kb_languages", if (on) now + code else now - code).apply()
+    }
+
+    /** Bangla is one of the keyboard languages. */
+    fun banglaKey(ctx: Context): Boolean = KeyboardLanguage.BANGLA.code in keyboardLanguages(ctx)
 
     /** True while the keyboard types Bangla (kept between fields and restarts). */
     fun banglaMode(ctx: Context): Boolean = sp(ctx).getBoolean("bangla_mode", false)

@@ -59,7 +59,7 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
 
 **Phonetic Bangla** (`BanglaPhonetic.kt`, offline)
 - Tap the globe under the keys to switch English <-> Bangla (remembered; the globe turns orange;
-  setting: Keyboard Settings -> "Bangla on the space bar"). The space bar no longer swipes; hold
+  setting: Keyboard Settings -> Languages; `KeyboardLanguage` in Prefs.kt lists the languages, add German / Spanish there). The space bar no longer swipes; hold
   space a moment, then slide, to move the cursor. The bar under the keys has a settings gear and
   the globe (tap: Bangla, hold: pick a Translate language) on the left, and a hide-keyboard
   arrow (bottom right). The space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
