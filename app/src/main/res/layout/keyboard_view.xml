@@ -401,11 +401,12 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Bottom bar: settings and translate on the left, hide the keyboard on the right (swipe space for Bangla) -->
+    <!-- Bottom bar (12dp gap above it so space-row taps do not hit it): settings and translate on the left, hide the keyboard on the right (swipe space for Bangla) -->
     <LinearLayout
         android:id="@+id/bottom_bar"
         android:layout_width="match_parent"
         android:layout_height="34dp"
+        android:layout_marginTop="12dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="14dp"

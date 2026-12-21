@@ -269,19 +269,20 @@ class QuickTypeKeyboardService : InputMethodService() {
             click(KeyKind.STANDARD)
             openSettings()
         }
-        // Translate: tap picks a language (as the AI bar's Translate does); hold for voice translate.
+        // Globe: tap switches English <-> Bangla (like swiping the space bar); hold for the Translate languages.
         btnKbTranslate.setOnClickListener {
             performKeyHaptic(it)
             click(KeyKind.STANDARD)
-            if (busy) return@setOnClickListener
+            if (!banglaKeyOn) return@setOnClickListener setStatus("Turn on Bangla in Keyboard Settings first")
+            toggleBangla()
+        }
+        btnKbTranslate.setOnLongClickListener {
+            performKeyHaptic(it)
+            if (busy) return@setOnLongClickListener true
             dismissAiPanel()
             hideMediaPanel()
             exitPromptMode() // the languages show in the AI bar, which the prompt bar hides
             showLanguagePicker(!pickingLanguage)
-        }
-        btnKbTranslate.setOnLongClickListener {
-            performKeyHaptic(it)
-            if (!busy) startLive()
             true
         }
         btnHideKeyboard.setOnClickListener {
@@ -563,11 +564,11 @@ class QuickTypeKeyboardService : InputMethodService() {
         voicePartial.setTextColor(p.kbMutedText)
 
         btnHideKeyboard.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
-        btnHideKeyboard.setColorFilter(p.kbMutedText)
+        btnHideKeyboard.setColorFilter(p.kbKeyText)
         btnKbSettings.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
-        btnKbSettings.setColorFilter(p.kbMutedText)
+        btnKbSettings.setColorFilter(p.kbKeyText)
         btnKbTranslate.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
-        btnKbTranslate.setColorFilter(p.kbMutedText)
+        tintGlobe()
 
         buildToolbar()
         buildKeys()
@@ -1508,12 +1509,21 @@ class QuickTypeKeyboardService : InputMethodService() {
             phonetic = it
         }
 
-    /** Swiping the space bar sideways: English <-> Bangla. */
+    /** The globe in the bottom bar is orange while Bangla is on. */
+    private fun tintGlobe() {
+        if (!::btnKbTranslate.isInitialized) return
+        val p = palette
+        btnKbTranslate.setColorFilter(if (bangla) p.brandStart else p.kbKeyText)
+        btnKbTranslate.contentDescription = if (bangla) "Switch to English" else "Switch to Bangla"
+    }
+
+    /** Swiping the space bar sideways, or tapping the globe: English <-> Bangla. */
     private fun toggleBangla() {
         resetWordTracking()
         bangla = !bangla
         Prefs.setBanglaMode(this, bangla)
         if (bangla) ensurePhonetic()
+        tintGlobe()
         if (shift != Shift.LOCKED) setShift(Shift.OFF)
         updateAutoShift()
         buildKeys()
