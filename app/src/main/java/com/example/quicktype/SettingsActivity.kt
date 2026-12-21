@@ -60,6 +60,7 @@ class SettingsActivity : Activity() {
     private lateinit var tvStatRewrites: TextView
     private lateinit var tvStatMic: TextView
     private lateinit var tvKbStyleValue: TextView
+    private lateinit var tvKbSettingsLabel: TextView
 
     // Setup action pills
     private lateinit var btnEnable: TextView
@@ -199,6 +200,7 @@ class SettingsActivity : Activity() {
         tvStatRewrites = findViewById(R.id.tv_stat_rewrites)
         tvStatMic = findViewById(R.id.tv_stat_mic)
         tvKbStyleValue = findViewById(R.id.tv_kb_style_value)
+        tvKbSettingsLabel = findViewById(R.id.tv_kb_settings_label)
 
         btnEnable = findViewById(R.id.btn_enable)
         btnSwitch = findViewById(R.id.btn_switch)
@@ -332,7 +334,7 @@ class SettingsActivity : Activity() {
         tvStatPrompts.text = Prefs.promptsUsed(this).toString()
         tvStatRewrites.text = Prefs.aiRewrites(this).toString()
         tvStatMic.text = Prefs.micSessionsCount(this).toString()
-        tvKbStyleValue.text = Prefs.keyStyle(this).label
+        tvKbSettingsLabel.text = if (Prefs.hasCustomKeyboardSettings(this)) "Custom settings" else "Default settings"
         updateHeaderPill()
         refreshSetupPills()
         refreshAiCard()
@@ -1593,7 +1595,7 @@ class SettingsActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }
         fun updateNumSub(on: Boolean) {
-            numSub.text = if (on) "Dedicated 1–0 row above letters" else "Numbers live on the 123 keyboard only"
+            numSub.text = if (on) "1–0 row above letters" else "Numbers in 123 layout only"
         }
         updateNumSub(Prefs.showNumberRow(this))
 
@@ -1639,7 +1641,9 @@ class SettingsActivity : Activity() {
                 addView(iconBadge(iconRes, p))
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(10)
+                    }
                     addView(TextView(this@SettingsActivity).apply {
                         text = title
                         setTextColor(p.textPrimary)
@@ -1660,31 +1664,31 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
         }
         typingCard.addView(typingRow(
-            R.drawable.ic_period, "Double-space period", mutedText("Tap space twice to type \". \""),
+            R.drawable.ic_period, "Double-space period", mutedText("Double-tap space for \". \""),
             styledSwitch(p, Prefs.doubleSpacePeriod(this)) { Prefs.setDoubleSpacePeriod(this, it) },
         ))
         typingCard.addView(divider())
         typingCard.addView(typingRow(
-            R.drawable.ic_globe, "Bangla on the space bar",
-            mutedText("Tap the globe under the keys to switch to Bangla: type in English letters (ami valo achi) and get Bangla script (আমি ভালো আছি). Hold space, then slide, to move the cursor"),
+            R.drawable.ic_globe, "Bangla key",
+            mutedText("Banglish to বাংলা with the globe"),
             styledSwitch(p, Prefs.banglaKey(this)) { Prefs.setBanglaKey(this, it) },
         ))
         typingCard.addView(divider())
         typingCard.addView(typingRow(
             R.drawable.ic_check, "Autocorrect",
-            mutedText("Fixes typos when you press space. Backspace right after it to undo."),
+            mutedText("Fix typos on space"),
             styledSwitch(p, Prefs.autocorrect(this)) { Prefs.setAutocorrect(this, it) },
         ))
         typingCard.addView(divider())
         typingCard.addView(typingRow(
             R.drawable.ic_suggestions, "Word suggestions",
-            mutedText("Shows words above the keys while you type; tap one to use it"),
+            mutedText("Suggest words while typing"),
             styledSwitch(p, Prefs.wordSuggestions(this)) { Prefs.setWordSuggestions(this, it) },
         ))
         typingCard.addView(divider())
         typingCard.addView(typingRow(
             R.drawable.ic_suggestions, "Next-word suggestions",
-            mutedText("After a space, guesses your next word (English and Banglish); tap one to add it"),
+            mutedText("Predict next word"),
             styledSwitch(p, Prefs.nextWordSuggestions(this)) { Prefs.setNextWordSuggestions(this, it) },
         ))
         typingCard.addView(divider())
@@ -1693,8 +1697,7 @@ class SettingsActivity : Activity() {
         val dictSub = mutedText("")
         fun updateDictRow() {
             val n = Prefs.learnedWords(this).size
-            dictSub.text = if (n == 0) "Add words you don't want corrected" else
-                "$n word${if (n == 1) "" else "s"} · view, add, edit or remove"
+            dictSub.text = if (n == 0) "No words yet" else "$n saved word${if (n == 1) "" else "s"}"
         }
         updateDictRow()
         val dictRow = typingRow(
@@ -1715,13 +1718,25 @@ class SettingsActivity : Activity() {
         typingCard.addView(divider())
         typingCard.addView(typingRow(
             R.drawable.ic_clipboard, "Clipboard history",
-            mutedText("Keeps your last 25 copied texts, only on this phone"),
+            mutedText("Last 25 copies · on-device"),
             styledSwitch(p, Prefs.clipboardHistoryEnabled(this)) { Prefs.setClipboardHistoryEnabled(this, it) },
         ))
         typingCard.addView(divider())
-        typingCard.addView(mutedText(
-            "Tips: tap ✨ Ask on the keyboard for custom AI prompts, 🎙 Voice translate to speak & translate, the globe under the keys to switch English / Bangla (hold it for Translate languages), and the gear for settings. Hold a letter for accents (é, ö, ő…), hold . for ? !, hold 123 for a big number pad, and hold space, then slide, to move the cursor."
-        ).apply { setPadding(0, dp(10), 0, dp(8)) })
+        typingCard.addView(typingRow(
+            R.drawable.ic_prompt, "Keyboard tips",
+            mutedText("Gestures & shortcuts"),
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                setColorFilter(p.textMuted)
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            },
+        ).apply {
+            background = ThemePalette.selectableRounded(
+                this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 12f,
+            )
+            contentDescription = "Keyboard tips"
+            setOnClickListener { showKeyboardTipsSheet(p) }
+        })
         sheet.addView(typingCard)
 
         // TEXT SHORTCUTS: ";mail" + space -> saved text
@@ -1739,9 +1754,9 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(8) }
             addView(pairListEditor(
                 p, title = "Shortcuts",
-                hint = "Type ; and the shortcut, then space. ; is on the 123 keys.",
+                hint = "Type ;shortcut + space",
                 firstHint = "Shortcut, e.g. mail",
-                secondHint = "Text it becomes, e.g. your email address",
+                secondHint = "Expanded text",
                 load = { Prefs.snippets(this@SettingsActivity).map { it.key to it.text } },
                 save = { list ->
                     Prefs.setSnippets(this@SettingsActivity, list.map { Snippet(it.first.trim().removePrefix(";").lowercase(), it.second) })
@@ -1765,8 +1780,8 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
             addView(savedEmailsEditor(p))
-            addView(settingSwitchRow(p, "Save new emails by themselves",
-                "When you leave an email box, a new email is added here", Prefs.autoSaveEmails(this@SettingsActivity)) {
+            addView(settingSwitchRow(p, "Auto-save emails",
+                "Save new emails automatically", Prefs.autoSaveEmails(this@SettingsActivity)) {
                 Prefs.setAutoSaveEmails(this@SettingsActivity, it)
             })
             addView(View(this@SettingsActivity).apply {
@@ -1782,7 +1797,9 @@ class SettingsActivity : Activity() {
                 background = ThemePalette.selectableRounded(this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 10f)
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(10)
+                    }
                     addView(TextView(this@SettingsActivity).apply {
                         text = "Password vault"
                         setTextColor(p.textPrimary)
@@ -1790,8 +1807,7 @@ class SettingsActivity : Activity() {
                         typeface = Typeface.DEFAULT_BOLD
                     })
                     addView(TextView(this@SettingsActivity).apply {
-                        text = "Logins locked with your fingerprint or screen lock, only on this phone. " +
-                            "Fill them with the key under the keys."
+                        text = "Locked logins · on-device"
                         setTextColor(p.textMuted)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     })
@@ -1804,8 +1820,7 @@ class SettingsActivity : Activity() {
                 setOnClickListener { startActivity(Intent(this@SettingsActivity, VaultActivity::class.java)) }
             })
             addView(settingSwitchRow(p, "Offer to save passwords",
-                "After you type a password, the keyboard asks \"Save login?\". Turning this on again also " +
-                    "clears the apps you said Never to.", Prefs.offerSavePasswords(this@SettingsActivity)) {
+                "Ask to save new logins", Prefs.offerSavePasswords(this@SettingsActivity)) {
                 Prefs.setOfferSavePasswords(this@SettingsActivity, it)
                 if (it) Prefs.clearNeverSaveApps(this@SettingsActivity)
             })
@@ -2010,7 +2025,7 @@ class SettingsActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
             })
             addView(TextView(this@SettingsActivity).apply {
-                text = "Vibration on every key tap"
+                text = "Vibrate on tap"
                 setTextColor(p.textMuted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             })
@@ -2102,7 +2117,7 @@ class SettingsActivity : Activity() {
                 tv.setTextColor(if (selected) p.brandStart else p.textPrimary)
                 tv.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             }
-            tvKbStyleValue.text = current.label
+            refreshDashboard()
         }
 
         fun buildStyleCard(style: KeyStyle, marginStartDp: Int = 0): LinearLayout {
@@ -2158,6 +2173,78 @@ class SettingsActivity : Activity() {
         val scroll = wrapInSheetScroll(sheet)
         dialog.setOnDismissListener { refreshStickerGrid = null }
         dialog.setContentView(scroll)
+        dialog.show()
+    }
+
+    private fun showKeyboardTipsSheet(p: AppPalette) {
+        val dialog = createBottomSheetDialog()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+        }
+        sheet.addView(dragHandle(p))
+        sheet.addView(TextView(this).apply {
+            text = "Keyboard tips"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10); bottomMargin = dp(14) }
+        })
+
+        val tips = listOf(
+            "✨ Ask" to "Type a custom AI prompt",
+            "🎙 Voice" to "Speak to translate",
+            "Globe" to "Tap for Bangla · hold to translate",
+            "Space" to "Hold and slide to move cursor",
+            "Letters" to "Hold for accents (é, ö, ő…)",
+            ". key" to "Hold for ? ! and punctuation",
+            "123" to "Hold for full number pad",
+            "Key icon" to "Fill saved logins from vault",
+        )
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+        }
+        tips.forEachIndexed { idx, (keyLabel, desc) ->
+            if (idx > 0) {
+                card.addView(View(this).apply {
+                    setBackgroundColor(p.divider)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                })
+            }
+            card.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, dp(10))
+                addView(TextView(this@SettingsActivity).apply {
+                    text = keyLabel
+                    gravity = Gravity.CENTER
+                    setTextColor(p.brandStart)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.brandSoft, radiusDp = 8f)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    minWidth = dp(76)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(12) }
+                })
+                addView(TextView(this@SettingsActivity).apply {
+                    text = desc
+                    setTextColor(p.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+            })
+        }
+        sheet.addView(card)
+        applyBottomSheetInsets(sheet, dp(24))
+        dialog.setContentView(wrapInSheetScroll(sheet))
         dialog.show()
     }
 
@@ -2259,11 +2346,13 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(12), 0, dp(4))
             addView(LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(10)
+                }
                 addView(TextView(this@SettingsActivity).apply {
                     text = title
                     setTextColor(p.textPrimary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     typeface = Typeface.DEFAULT_BOLD
                 })
                 addView(TextView(this@SettingsActivity).apply {
@@ -2285,7 +2374,9 @@ class SettingsActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(10)
+                    }
                     addView(TextView(this@SettingsActivity).apply {
                         text = "Saved emails"
                         setTextColor(p.textPrimary)
@@ -2293,7 +2384,7 @@ class SettingsActivity : Activity() {
                         typeface = Typeface.DEFAULT_BOLD
                     })
                     addView(TextView(this@SettingsActivity).apply {
-                        text = "Shown above the keys in email boxes: tap one to fill it. In an email box, type an email and tap + Save email."
+                        text = "Quick-fill chips in email fields"
                         setTextColor(p.textMuted)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     })
@@ -2614,15 +2705,17 @@ class SettingsActivity : Activity() {
             ).apply { bottomMargin = dp(12) }
             addView(LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(10)
+                }
                 addView(TextView(this@SettingsActivity).apply {
-                    text = "Letter pop-up on key press"
+                    text = "Key press pop-up"
                     setTextColor(p.textPrimary)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     typeface = Typeface.DEFAULT_BOLD
                 })
                 addView(TextView(this@SettingsActivity).apply {
-                    text = "Shows the letter you hit in a bubble above the key"
+                    text = "Show letter bubble on tap"
                     setTextColor(p.textMuted)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 })
@@ -2637,11 +2730,6 @@ class SettingsActivity : Activity() {
             setTextColor(p.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.DEFAULT_BOLD
-        })
-        card.addView(TextView(this).apply {
-            text = "Also on the keyboard: \"One-hand\" at the end of the AI bar"
-            setTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         })
         val segment = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3194,8 +3282,7 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(12) }
         }
         val empty = TextView(this).apply {
-            text = "Add your own stickers and GIFs; they show up on the keyboard under the emoji key " +
-                "(Stickers / GIF). You can also share an image to \"Save to QuickType\" from any app."
+            text = "Available under the emoji key"
             setTextColor(p.textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             layoutParams = LinearLayout.LayoutParams(

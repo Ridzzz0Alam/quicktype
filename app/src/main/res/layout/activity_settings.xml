@@ -254,10 +254,11 @@
                     android:layout_marginTop="14dp"
                     android:ellipsize="end"
                     android:gravity="center_vertical"
-                    android:maxLines="1"
+                    android:lineSpacingMultiplier="1.05"
+                    android:maxLines="2"
                     android:minHeight="38dp"
-                    android:text="Default"
-                    android:textSize="22sp"
+                    android:text="Keyboard\nSettings"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <LinearLayout
@@ -272,7 +273,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Keyboard\nSettings"
+                        android:text="Default settings"
                         android:textSize="13sp" />
 
                     <ImageView

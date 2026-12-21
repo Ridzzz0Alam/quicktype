@@ -456,6 +456,28 @@ object Prefs {
     fun setHapticIntensity(ctx: Context, intensity: Int) =
         sp(ctx).edit().putInt(KEY_HAPTIC_INTENSITY, intensity.coerceIn(0, 100)).apply()
 
+    /** True if any option in Keyboard Settings differs from its default value. */
+    fun hasCustomKeyboardSettings(ctx: Context): Boolean =
+        showNumberRow(ctx) ||
+            !doubleSpacePeriod(ctx) ||
+            !banglaKey(ctx) ||
+            !autocorrect(ctx) ||
+            !wordSuggestions(ctx) ||
+            !nextWordSuggestions(ctx) ||
+            !clipboardHistoryEnabled(ctx) ||
+            snippets(ctx).isNotEmpty() ||
+            !autoSaveEmails(ctx) ||
+            !offerSavePasswords(ctx) ||
+            keyboardHeight(ctx) != 100 ||
+            keyLabelSize(ctx) != 100 ||
+            !keyPreview(ctx) ||
+            oneHanded(ctx) != OneHanded.OFF ||
+            keySound(ctx) != KeySound.CLASSIC ||
+            keySoundVolume(ctx) != 60 ||
+            !hapticEnabled(ctx) ||
+            hapticIntensity(ctx) != 70 ||
+            keyStyle(ctx) != KeyStyle.DEFAULT
+
     fun themeMode(ctx: Context): ThemeMode =
         runCatching { ThemeMode.valueOf(sp(ctx).getString(KEY_THEME_MODE, "") ?: "") }
             .getOrDefault(ThemeMode.SYSTEM)
