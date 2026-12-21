@@ -811,7 +811,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         row4.addView(makeTextKey(
             if (bnTyping) "বাংলা" else "quicktype", 3.4f, keyH, sound = KeyKind.SPACE,
             onSlide = { steps -> moveCursor(steps) },
-            onSwipe = if (banglaKeyOn) { _ -> toggleBangla() } else null,
+            slideNeedsHold = true,
         ) { typeSpace() }.apply {
             setTextColor(palette.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * labelScale)
@@ -877,7 +877,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         special: Boolean = false, sound: KeyKind = KeyKind.STANDARD,
         alternates: (() -> List<String>)? = null,
         onSlide: ((Int) -> Unit)? = null,
-        onSwipe: ((Int) -> Unit)? = null,
+        slideNeedsHold: Boolean = false,
         preview: Boolean = label.length == 1,
         onClick: () -> Unit,
     ): TextView = TextView(this).apply {
@@ -896,7 +896,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 alternates = alternates,
                 onAlternate = if (alternates != null) { alt -> typeAlternate(alt) } else null,
                 onSlide = onSlide,
-                onSwipe = onSwipe,
+                slideNeedsHold = slideNeedsHold,
                 preview = preview,
                 onCommit = onClick,
             ),
@@ -1517,7 +1517,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         btnKbTranslate.contentDescription = if (bangla) "Switch to English" else "Switch to Bangla"
     }
 
-    /** Swiping the space bar sideways, or tapping the globe: English <-> Bangla. */
+    /** Tapping the globe: English <-> Bangla. */
     private fun toggleBangla() {
         resetWordTracking()
         bangla = !bangla

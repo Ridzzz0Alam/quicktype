@@ -401,7 +401,7 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Bottom bar (12dp gap above it so space-row taps do not hit it): settings and translate on the left, hide the keyboard on the right (swipe space for Bangla) -->
+    <!-- Bottom bar (12dp gap above it so space-row taps do not hit it): settings and the Bangla globe on the left, hide the keyboard on the right -->
     <LinearLayout
         android:id="@+id/bottom_bar"
         android:layout_width="match_parent"

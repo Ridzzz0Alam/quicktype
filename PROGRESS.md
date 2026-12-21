@@ -35,10 +35,10 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
 - The word before helps choose a correction.
 
 **Phonetic Bangla** (`BanglaPhonetic.kt`, offline)
-- Swipe the space bar left or right (a quick flick) to switch English <-> Bangla (remembered;
-  setting: Keyboard Settings -> "Bangla on the space bar"). Hold space a moment, then slide, to
-  move the cursor. The bar under the keys has a settings gear and a Translate globe (tap:
-  pick a language, hold: voice translate) on the left, and a hide-keyboard
+- Tap the globe under the keys to switch English <-> Bangla (remembered; the globe turns orange;
+  setting: Keyboard Settings -> "Bangla on the space bar"). The space bar no longer swipes; hold
+  space a moment, then slide, to move the cursor. The bar under the keys has a settings gear and
+  the globe (tap: Bangla, hold: pick a Translate language) on the left, and a hide-keyboard
   arrow (bottom right). The space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
 - Type Banglish on the normal keys; the word shows in Bangla script while typing (underlined
   composing text) and goes in at space or punctuation. Strip: as typed (English) | best | another.

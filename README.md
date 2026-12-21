@@ -52,7 +52,7 @@ Highlights:
   first, and Undo puts your original text back.
 - **Reply ideas:** copy a message, tap **Ideas**, and pick one of three short replies.
 - **Tone check:** hear how a message comes across ("sounds blunt") and **Soften** it in one tap.
-- **Phonetic Bangla:** swipe the space bar, type `ami valo achi`, and get `আমি ভালো আছি`.
+- **Phonetic Bangla:** tap the globe under the keys, type `ami valo achi`, and get `আমি ভালো আছি`.
 - **Offline autocorrect and suggestions** for English and Banglish, including next-word guesses.
 - **Voice:** dictation with AI clean-up, and Voice translate (speak, then get the translation).
 - **Six AI providers:** Ollama Cloud (default), Anthropic, Gemini, GPT, OpenRouter and OpenCode.
@@ -94,7 +94,7 @@ Highlights:
   punctuation and applies "Tuesday, no wait, Wednesday".
 
 ### Phonetic Bangla
-- **Swipe the space bar** left or right to switch between English and Bangla. In Bangla mode the
+- **Tap the globe** under the keys to switch between English and Bangla (hold it for Translate languages). In Bangla mode the
   space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
 - Type Banglish on the normal keys. The word shows in Bangla script as you type and goes in at a
   space or punctuation mark. The suggestion row offers the English letters as typed, the best
