@@ -135,8 +135,8 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
-8b. The S23 is still on v1.0 (wireless adb could not reach it on 2026-12-18). Install the latest
-    build there, then try reply ideas in real chat apps (the space-bar swipe is gone since 2026-12-21).
+8b. The S23 has the latest build (14fb23f, installed 2026-12-21 after re-pairing adb). Still to try
+    there: reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
 8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
 8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.
 9. Stickers sometimes say "cannot share" in WhatsApp and Instagram, then work again later.
