@@ -34,6 +34,10 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
   ("kemon" -> acho / achen / aso).
 - The word before helps choose a correction.
 
+**Number pad** (`buildNumpad` in `QuickTypeKeyboardService.kt`)
+- Big phone-style grid (1-9, 0, - , . delete, enter). Opens by itself in number, phone and date
+  fields; hold `123` to open it anywhere, `ABC` goes back. Hold - for + * / # ( ) =, hold . for : % $ ৳ @.
+
 **Phonetic Bangla** (`BanglaPhonetic.kt`, offline)
 - Tap the globe under the keys to switch English <-> Bangla (remembered; the globe turns orange;
   setting: Keyboard Settings -> "Bangla on the space bar"). The space bar no longer swipes; hold

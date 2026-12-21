@@ -38,6 +38,8 @@ class KeyAction(
     val onSlide: ((Int) -> Unit)? = null,
     /** A quick sideways flick is just a tap; the cursor moves only after a short hold (space bar). */
     val slideNeedsHold: Boolean = false,
+    /** Holding the key runs this when the finger lifts, instead of typing it ("123": number pad). */
+    val onHold: (() -> Unit)? = null,
     /** Show the key's label in a bubble above it while pressed (letters, digits, symbols). */
     val preview: Boolean = false,
     val onCommit: () -> Unit,
@@ -56,6 +58,7 @@ class KeyAction(
  *   colour stays at least [MIN_PRESSED_MS] so even very quick taps show, and the letter pops up
  *   in a bubble above the key (drawn in [previewHost]'s overlay, so it can go above the keys).
  * - Holding a key with [KeyAction.alternates] opens an accent strip; slide to pick, lift to type.
+ * - Holding a key with [KeyAction.onHold] runs that when the finger lifts, instead of the key.
  * - Sliding sideways on a key with [KeyAction.onSlide] (space) moves the cursor instead of typing.
  *   With [KeyAction.slideNeedsHold], a quick flick is just a tap, and the cursor moves only
  *   when the finger holds still for a moment ([slideHoldMs]) before sliding.
@@ -115,6 +118,8 @@ class KeyTouchLayout @JvmOverloads constructor(
     private var sliding = false
     private var swiping = false
     private var swipeX = 0f
+    /** The finger held a key with [KeyAction.onHold] long enough. */
+    private var holdFired = false
     private var downTime = 0L
     private val slideHoldMs = 250L
     /** How far a flick must travel to count as a swipe. */
@@ -171,7 +176,7 @@ class KeyTouchLayout @JvmOverloads constructor(
                 downY = ev.getY(idx)
                 downTime = ev.eventTime
                 slideAnchorX = downX
-                if (action.alternates != null) postDelayed(showPopupRunnable, longPressMs)
+                if (action.alternates != null || action.onHold != null) postDelayed(showPopupRunnable, longPressMs)
                 listener?.onKeyDown(key, action)
             }
             MotionEvent.ACTION_MOVE -> {
@@ -273,6 +278,11 @@ class KeyTouchLayout @JvmOverloads constructor(
                 release(key, action, commit = false)
                 if (pick != null) action.onAlternate?.invoke(pick)
             }
+            isGesture && holdFired -> {
+                release(key, action, commit = false)
+                // Posted: the hold action rebuilds the keys, which must not happen mid-touch.
+                action.onHold?.let { post(it) }
+            }
             isGesture && sliding -> release(key, action, commit = false)
             isGesture && swiping -> release(key, action, commit = true) // a quick flick: just a tap
             else -> release(key, action, commit = true)
@@ -284,6 +294,7 @@ class KeyTouchLayout @JvmOverloads constructor(
         gesturePointer = -1
         sliding = false
         swiping = false
+        holdFired = false
         if (popupKey != null) {
             popupKey = null
             popupItems = emptyList()
@@ -293,11 +304,18 @@ class KeyTouchLayout @JvmOverloads constructor(
 
     private fun showPopup() {
         val key = pointers.get(gesturePointer) ?: return
+        if (actionOf(key)?.onHold != null) {
+            holdFired = true
+            preview.hide()
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            return
+        }
         val items = actionOf(key)?.alternates?.invoke().orEmpty()
         if (items.isEmpty()) return
         key.getHitRect(rect)
         offsetToThis(key, rect)
         popupCellW = rect.width().toFloat().coerceAtLeast(40f * resources.displayMetrics.density * 0.8f)
+            .coerceAtMost(width.toFloat() / items.size) // wide keys (number pad): keep the strip on screen
         val cellH = rect.height().toFloat()
         val w = popupCellW * items.size
         var left = rect.centerX() - popupCellW / 2f // first accent sits right above the key

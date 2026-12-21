@@ -216,6 +216,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var shiftKeyView: ImageView? = null
     private var lastShiftTap = 0L
     private var symbols = false
+    /** The big number pad: opens by itself in number / phone fields, or by holding "123". */
+    private var numpad = false
     private var isPasswordField = false
     private var busy = false
 
@@ -404,6 +406,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         hideMediaPanel()
         exitPromptMode(clear = true)
         symbols = false
+        numpad = when (info.inputType and android.text.InputType.TYPE_MASK_CLASS) {
+            android.text.InputType.TYPE_CLASS_NUMBER,
+            android.text.InputType.TYPE_CLASS_PHONE,
+            android.text.InputType.TYPE_CLASS_DATETIME -> true
+            else -> false
+        }
         shift = Shift.OFF
         updateAutoShift()
         refreshSettingsAndTheme()
@@ -753,6 +761,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         shiftKeyView = null
 
         val keyH = (if (showNumberRow) dp(42) else dp(46)) * heightPercent / 100
+        if (numpad) return buildNumpad(dp(48) * heightPercent / 100)
 
         // Optional dedicated Number Row (Design/03.jpg)
         if (showNumberRow && !symbols) {
@@ -799,7 +808,10 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         // Row 4: 123/ABC, comma, space ("quicktype" in orange), period, orange Enter
         val row4 = newRow()
-        row4.addView(makeTextKey(if (symbols) "ABC" else "123", 1.5f, keyH, special = true) {
+        row4.addView(makeTextKey(
+            if (symbols) "ABC" else "123", 1.5f, keyH, special = true,
+            onHold = if (symbols) null else { -> openNumpad(true) },
+        ) {
             symbols = !symbols
             buildKeys()
         })
@@ -825,6 +837,60 @@ class QuickTypeKeyboardService : InputMethodService() {
         row4.addView(makeIconKey(
             iconRes = R.drawable.ic_enter,
             weight = 1.8f,
+            heightPx = keyH,
+            special = true,
+            tint = palette.onBrand,
+            sound = KeyKind.RETURN,
+        ) { enter() }.apply {
+            background = ThemePalette.orangeGradient(this@QuickTypeKeyboardService, palette, radiusDp = 8f)
+        })
+        keysContainer.addView(row4)
+    }
+
+    private fun openNumpad(open: Boolean) {
+        numpad = open
+        symbols = false
+        resetWordTracking()
+        buildKeys()
+    }
+
+    /**
+     * The number pad: a phone-style grid with big digits.
+     *   1 2 3 -     (hold - for + * / # ( ) =)
+     *   4 5 6 ,
+     *   7 8 9 delete
+     *   ABC 0 . enter   (hold . for : % and the other marks)
+     */
+    private fun buildNumpad(keyH: Int) {
+        fun digitKey(c: Char) = makeTextKey(c.toString(), 1f, keyH) { commit(c.toString()) }.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * labelScale)
+        }
+        listOf("123", "456", "789").forEachIndexed { i, digits ->
+            val row = newRow()
+            digits.forEach { row.addView(digitKey(it)) }
+            when (i) {
+                0 -> row.addView(makeTextKey("-", 1f, keyH, special = true, alternates = { NUMPAD_DASH_ALTERNATES }) {
+                    commit("-")
+                }.apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * labelScale) })
+                1 -> row.addView(makeTextKey(",", 1f, keyH, special = true) { commit(",") }.apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * labelScale)
+                })
+                else -> row.addView(makeRepeatIconKey(R.drawable.ic_backspace, 1f, keyH) {
+                    click(KeyKind.DELETE)
+                    backspace()
+                })
+            }
+            keysContainer.addView(row)
+        }
+        val row4 = newRow()
+        row4.addView(makeTextKey("ABC", 1f, keyH, special = true) { openNumpad(false) })
+        row4.addView(digitKey('0'))
+        row4.addView(makeTextKey(".", 1f, keyH, alternates = { NUMPAD_DOT_ALTERNATES }) { commit(".") }.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * labelScale)
+        })
+        row4.addView(makeIconKey(
+            iconRes = R.drawable.ic_enter,
+            weight = 1f,
             heightPx = keyH,
             special = true,
             tint = palette.onBrand,
@@ -878,6 +944,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         alternates: (() -> List<String>)? = null,
         onSlide: ((Int) -> Unit)? = null,
         slideNeedsHold: Boolean = false,
+        onHold: (() -> Unit)? = null,
         preview: Boolean = label.length == 1,
         onClick: () -> Unit,
     ): TextView = TextView(this).apply {
@@ -897,6 +964,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 onAlternate = if (alternates != null) { alt -> typeAlternate(alt) } else null,
                 onSlide = onSlide,
                 slideNeedsHold = slideNeedsHold,
+                onHold = onHold,
                 preview = preview,
                 onCommit = onClick,
             ),
@@ -3300,6 +3368,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             'z' to listOf("ž", "ź", "ż"),
         )
         val PERIOD_ALTERNATES = listOf("?", "!", ",", "'", "\"", "-", ":", ";", "…")
+        val NUMPAD_DASH_ALTERNATES = listOf("+", "*", "/", "#", "(", ")", "=")
+        val NUMPAD_DOT_ALTERNATES = listOf(":", "%", "$", "৳", "@")
         val BANGLA_PERIOD_ALTERNATES = listOf(".", "?", "!", ",", "'", "\"", "-", ":", ";", "৳")
     }
 }

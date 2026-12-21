@@ -1720,7 +1720,7 @@ class SettingsActivity : Activity() {
         ))
         typingCard.addView(divider())
         typingCard.addView(mutedText(
-            "Tips: tap ✨ Ask on the keyboard for custom AI prompts, 🎙 Voice translate to speak & translate, the globe under the keys to switch English / Bangla (hold it for Translate languages), and the gear for settings. Hold a letter for accents (é, ö, ő…), hold . for ? !, and hold space, then slide, to move the cursor."
+            "Tips: tap ✨ Ask on the keyboard for custom AI prompts, 🎙 Voice translate to speak & translate, the globe under the keys to switch English / Bangla (hold it for Translate languages), and the gear for settings. Hold a letter for accents (é, ö, ő…), hold . for ? !, hold 123 for a big number pad, and hold space, then slide, to move the cursor."
         ).apply { setPadding(0, dp(10), 0, dp(8)) })
         sheet.addView(typingCard)
 

@@ -114,6 +114,7 @@ Highlights:
 - **Fast typing:** every touch goes to the nearest key, several fingers are tracked at once, and
   overlapping (rolling) taps all count.
 - Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
+- **Number pad:** opens by itself in number and phone fields. Hold `123` to open it anywhere; `ABC` goes back.
 - **Text shortcuts:** type `;` plus a shortcut, then space, to expand it.
 - **One-handed mode** (left or right), adjustable **keyboard height** and **key letter size**, a
   letter pop-up on key press, and an optional number row.
