@@ -169,7 +169,7 @@ Highlights:
 
 ## Install
 
-1. Download `QuickType-v1.0.apk` from the
+1. Download `QuickType-v1.1.apk` from the
    [latest release](https://github.com/Ridzzz0Alam/quicktype/releases/latest) on your phone.
 2. Open it and allow your browser or file manager to install apps when Android asks.
 3. Open **QuickType** and follow the setup steps below.

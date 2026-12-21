@@ -1,9 +1,8 @@
 # QuickType progress
 
-Last updated: 2026-12-18. **v1.0 released** (GitHub release `v1.0`, APK attached): phonetic Bangla,
-space-bar language swipe, bottom bar (settings, translate, hide keyboard), reply ideas, Soften on the
-tone check, "Bangla in AI answers", toolbar emoji, sticker send logging, and a new README with
-screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the release APK.
+Last updated: 2026-12-21. **v1.1 released** (GitHub release `v1.1`, APK attached): German and Spanish,
+number pad, saved emails and password vault, Google Drive backup, a pulse instead of the voice beep,
+and the AI Settings redesign. Both phones have the same code as a pre-release build (it still says 1.0).
 
 ## What the keyboard does now
 
