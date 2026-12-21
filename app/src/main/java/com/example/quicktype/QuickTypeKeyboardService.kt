@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -551,6 +552,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         voiceRecorder = null
         recognizer?.destroy()
         recognizer = null
+        unmuteVoiceBeep()
         speechAloud?.release()
         speechAloud = null
         sounds.release()
@@ -1135,6 +1137,63 @@ class QuickTypeKeyboardService : InputMethodService() {
         }
     }
     private val hasVibrator by lazy { vibrator?.hasVibrator() == true }
+
+    /**
+     * A light pulse when the mic opens ([open]) or closes, in place of the speech service's beep.
+     * Follows the Haptic feedback switch, like the keys.
+     */
+    private fun voicePulse(open: Boolean) {
+        if (!hapticEnabled || hapticIntensity <= 0 || !hasVibrator) return
+        val v = vibrator ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                v.vibrate(VibrationEffect.createPredefined(if (open) VibrationEffect.EFFECT_CLICK else VibrationEffect.EFFECT_TICK))
+            } else {
+                v.vibrate(VibrationEffect.createOneShot(if (open) 16L else 10L, if (open) 140 else 90))
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- quiet speech service
+
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+    /** Streams muted by [muteVoiceBeep], unmuted again by [unmuteVoiceBeep]. */
+    private val beepMutedStreams = ArrayList<Int>()
+    private val unmuteBeepRunnable = Runnable { unmuteVoiceBeep() }
+
+    /**
+     * Android's speech service beeps when it starts and stops listening, and has no switch for
+     * it. So the streams it beeps on are muted for a moment around those points (for at most
+     * [holdMs]). A stream already playing (music, a podcast) is left alone, so nothing dips.
+     */
+    private fun muteVoiceBeep(holdMs: Long = BEEP_MUTE_MAX_MS) {
+        main.removeCallbacks(unmuteBeepRunnable)
+        val am = audioManager
+        if (am != null && beepMutedStreams.isEmpty()) {
+            for (stream in BEEP_STREAMS) {
+                if (stream == AudioManager.STREAM_MUSIC && am.isMusicActive) continue
+                if (am.isStreamMute(stream)) continue
+                // Refused in Do Not Disturb on some phones: then the beep just plays.
+                runCatching {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                    beepMutedStreams += stream
+                }
+            }
+        }
+        main.postDelayed(unmuteBeepRunnable, holdMs)
+    }
+
+    /** Unmutes after the beep had time to play ([afterMs]), or at once. */
+    private fun unmuteVoiceBeep(afterMs: Long = 0L) {
+        main.removeCallbacks(unmuteBeepRunnable)
+        if (afterMs > 0) {
+            main.postDelayed(unmuteBeepRunnable, afterMs)
+            return
+        }
+        val am = audioManager
+        beepMutedStreams.forEach { stream -> runCatching { am?.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0) } }
+        beepMutedStreams.clear()
+    }
 
     private fun stopRepeat() {
         repeatAction?.let { main.removeCallbacks(it) }
@@ -2977,6 +3036,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             override fun onReadyForSpeech(params: Bundle?) {
                 voiceStatus.text = "Listening…"
                 voicePartial.text = "Tap to stop recording"
+                voicePulse(open = true)
+                unmuteVoiceBeep(BEEP_TAIL_MS)
             }
             override fun onBeginningOfSpeech() {
                 voiceStatus.text = "Listening…"
@@ -2988,8 +3049,13 @@ class QuickTypeKeyboardService : InputMethodService() {
                     ?.firstOrNull()
                 if (!heard.isNullOrBlank()) voicePartial.text = heard
             }
-            override fun onEndOfSpeech() = showProcessing()
+            override fun onEndOfSpeech() {
+                micClosed()
+                showProcessing()
+            }
             override fun onResults(results: Bundle?) {
+                micClosed()
+                unmuteVoiceBeep(BEEP_TAIL_MS)
                 val heard = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
@@ -3005,6 +3071,8 @@ class QuickTypeKeyboardService : InputMethodService() {
                 }
             }
             override fun onError(error: Int) {
+                micClosed()
+                unmuteVoiceBeep(BEEP_TAIL_MS)
                 listening = false
                 voiceOrb.processing = true
                 voiceStatus.text = voiceError(error)
@@ -3018,7 +3086,20 @@ class QuickTypeKeyboardService : InputMethodService() {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
         showVoicePanel()
+        micOpen = true
+        muteVoiceBeep()
         sr.startListening(intent)
+    }
+
+    /** True from starting the speech service until the mic closes (for one closing pulse). */
+    private var micOpen = false
+
+    /** The mic closed: one pulse, and quiet for the speech service's closing beep. */
+    private fun micClosed() {
+        if (!micOpen) return
+        micOpen = false
+        voicePulse(open = false)
+        muteVoiceBeep()
     }
 
     /** Puts dictated text in, with a space before it if it lands right after a word. */
@@ -3051,6 +3132,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun finishVoice() {
         if (!listening) return hideVoicePanel()
+        micClosed()
         recognizer?.stopListening()
         showProcessing()
     }
@@ -3067,6 +3149,10 @@ class QuickTypeKeyboardService : InputMethodService() {
             recognizer?.cancel()
         }
         if (listening) recognizer?.cancel()
+        if (micOpen) {
+            micClosed()
+            unmuteVoiceBeep(BEEP_TAIL_MS)
+        }
         hideVoicePanel()
     }
 
@@ -3192,6 +3278,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         val rec = VoiceAudioRecorder(object : VoiceAudioRecorder.Listener {
             override fun onReady() {
                 if (gen != liveGen) return
+                voicePulse(open = true)
                 voiceOrb.processing = false
                 voiceStatus.text = "Recording · 0:00"
                 voicePartial.text = "Speak any language · tap the orb when done"
@@ -3242,6 +3329,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (gen != liveGen) return
                 voiceStatus.text = "Listening…"
+                voicePulse(open = true)
+                unmuteVoiceBeep(BEEP_TAIL_MS)
             }
             override fun onBeginningOfSpeech() {
                 if (gen == liveGen) voiceStatus.text = "Listening…"
@@ -3255,9 +3344,12 @@ class QuickTypeKeyboardService : InputMethodService() {
                 if (!heard.isNullOrBlank()) voicePartial.text = heard
             }
             override fun onEndOfSpeech() {
+                micClosed()
                 if (gen == liveGen) showProcessing()
             }
             override fun onResults(results: Bundle?) {
+                micClosed()
+                unmuteVoiceBeep(BEEP_TAIL_MS)
                 if (gen != liveGen) return
                 liveDictating = false
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
@@ -3271,6 +3363,8 @@ class QuickTypeKeyboardService : InputMethodService() {
                 }
             }
             override fun onError(error: Int) {
+                micClosed()
+                unmuteVoiceBeep(BEEP_TAIL_MS)
                 if (gen != liveGen) return
                 liveDictating = false
                 livePendingLang = null
@@ -3285,6 +3379,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
+        micOpen = true
+        muteVoiceBeep()
         sr.startListening(intent)
     }
 
@@ -3294,8 +3390,14 @@ class QuickTypeKeyboardService : InputMethodService() {
         val target = livePendingLang ?: liveLanguageByCode(Prefs.liveLanguage(this))
         voiceOrb.processing = true
         voiceStatus.text = "Translating to ${target.label}…"
-        voiceRecorder?.stop()
-        if (liveDictating) recognizer?.stopListening()
+        voiceRecorder?.let {
+            voicePulse(open = false)
+            it.stop()
+        }
+        if (liveDictating) {
+            micClosed()
+            recognizer?.stopListening()
+        }
     }
 
     private fun currentVoiceInsertSpan(): Span {
@@ -3876,6 +3978,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         val PERIOD_ALTERNATES = listOf("?", "!", ",", "'", "\"", "-", ":", ";", "…")
         val NUMPAD_DASH_ALTERNATES = listOf("+", "*", "/", "#", "(", ")", "=")
         val NUMPAD_DOT_ALTERNATES = listOf(":", "%", "$", "৳", "@")
+        /** Streams the speech service's start and stop beeps play on (it differs between phones). */
+        val BEEP_STREAMS = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_SYSTEM)
+        /** Never keep the streams muted longer than this, even if the speech service stalls. */
+        const val BEEP_MUTE_MAX_MS = 3000L
+        /** How long a beep may still be playing after the speech service reports the event. */
+        const val BEEP_TAIL_MS = 700L
         val SPANISH_PERIOD_ALTERNATES = listOf("?", "!", "¿", "¡", ",", "'", "\"", "-", ":", ";", "…")
         val BANGLA_PERIOD_ALTERNATES = listOf(".", "?", "!", ",", "'", "\"", "-", ":", ";", "৳")
     }

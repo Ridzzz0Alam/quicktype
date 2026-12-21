@@ -120,6 +120,10 @@ screenshots (`docs/screenshots/`). Installed on the OnePlus; the S23 needs the r
   recognition first. Pick the language before, during or after; 🔊 reads the result aloud.
   (This replaced the real-time Gemini Live version.)
 - Voice typing with an animated listening orb (`VoiceOrbView.kt`).
+- No beep when the mic opens or closes (2026-12-21): Android's speech service beeps and has no
+  switch, so `muteVoiceBeep` mutes the media and system streams for a moment around start and
+  stop (not media while music plays). A light pulse (`voicePulse`) marks mic open / closed and
+  follows the Haptic feedback switch. Checked by the owner on the OnePlus.
 
 **App settings screen** (`SettingsActivity.kt`)
 - Setup steps (enable, switch, microphone), a try-it box, theme (System / Light / Dark).
