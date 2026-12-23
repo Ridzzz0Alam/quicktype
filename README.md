@@ -107,8 +107,8 @@ Highlights:
   punctuation and applies "Tuesday, no wait, Wednesday".
 
 ### Phonetic Bangla
-- **Tap the globe** under the keys to switch between English and Bangla (hold it for Translate languages). In Bangla mode the
-  space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
+- **Tap the globe** under the keys to go through the languages you have on (hold it for Translate languages). In Bangla mode the
+  space bar says বাংলা and the period key on the 123 page types । (hold it for . ? ! ৳).
 - Type Banglish on the normal keys. The word shows in Bangla script as you type and goes in at a
   space or punctuation mark. The suggestion row offers the English letters as typed, the best
   spelling and another spelling.
@@ -128,9 +128,10 @@ Highlights:
   overlapping (rolling) taps all count.
 - Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
 - **Saved emails:** in an email box, your saved emails show above the keys; tap one to fill it. A new email you type is saved by itself when you leave the box (or tap **+ Save email**). Manage them in the app under **Password vault**.
-- **Password vault:** logins encrypted on the phone (Android Keystore) and unlocked with your fingerprint or screen lock. Tap **Passwords** in an email box or **Fill from vault** in a password box, then tap Username or Password to type it. Never copied, sent to the AI or learned. Manage it in the app under **Password vault**.
+- **Password vault:** logins encrypted on the phone (Android Keystore) and unlocked with your fingerprint or screen lock. Tap **Passwords** in an email or username box or **Fill from vault** in a password box, or **hold the emoji key** in any box, then tap Username or Password to type it. Never copied, sent to the AI or learned. Manage it in the app under **Password vault**.
 - **Save login?** After you type a password in an app or web page, a card above the keys offers to save the login (or update it if the password changed). **Never** stops asking for that app. On sign-up pages, **Strong password** types a strong random password for you.
 - **Backup to Google Drive:** Keyboard Settings -> Backup. **Back up** makes one file (stickers, GIFs, saved emails, shortcuts, My dictionary and, locked with a passphrase you choose, your vault) and Android's save screen lets you put it on Google Drive. **Restore** adds it back on any phone; nothing already there is removed. API keys and clipboard history are never in it.
+- **Email and web address boxes** get `@` (or `/`) and `.` keys beside the space bar. Elsewhere they are on the `123` page.
 - **Number pad:** opens by itself in number and phone fields. Hold `123` to open it anywhere; `ABC` goes back.
 - **Text shortcuts:** type `;` plus a shortcut, then space, to expand it.
 - **One-handed mode** (left or right), adjustable **keyboard height** and **key letter size**, a
@@ -179,7 +180,7 @@ Highlights:
 
 ## Install
 
-1. Download `QuickType-v1.1.apk` from the
+1. Download `QuickType-v1.2.apk` from the
    [latest release](https://github.com/Ridzzz0Alam/quicktype/releases/latest) on your phone.
 2. Open it and allow your browser or file manager to install apps when Android asks.
 3. Open **QuickType** and follow the setup steps below.
@@ -242,15 +243,25 @@ hides the keyboard. Hold **Ask** to open the settings.
 
 ## How it works
 
-```
- Key taps ──> KeyTouchLayout ──> QuickTypeKeyboardService ──> the app's text box
-                                   │
-                                   ├── WordEngine (autocorrect, suggestions, next words)   offline
-                                   ├── BanglaPhonetic (Banglish to Bangla script)          offline
-                                   │
-                                   └── AI button ──> AiClient ──> your provider (streams back)
-                                                           │
-                                                review card: Insert / Retry / Soften, then Undo
+```mermaid
+flowchart TD
+    keys["Key taps"] --> touch["KeyTouchLayout<br/>nearest key, multi-touch"]
+    touch --> service["QuickTypeKeyboardService<br/>the keyboard"]
+    service --> box["The app's text box"]
+
+    subgraph offline["On the phone, no network"]
+        words["WordEngine<br/>autocorrect, suggestions, next words"]
+        bangla["BanglaPhonetic<br/>Banglish to Bangla script"]
+        vault["Vault<br/>encrypted logins"]
+    end
+    service <--> words
+    service <--> bangla
+    service <--> vault
+
+    service -- "AI button" --> ai["AiClient"]
+    ai <-- "your key, streamed answer" --> provider["Your AI provider"]
+    ai --> review["Review card<br/>Insert, Retry or Soften"]
+    review -- "Insert (Undo brings your text back)" --> box
 ```
 
 - **Fast typing.** `KeyTouchLayout` takes every touch for the key area. Each touch goes to the
@@ -271,28 +282,74 @@ hides the keyboard. Hold **Ask** to open the settings.
 
 ## Project structure
 
-```
-app/src/main/java/com/example/quicktype/
-├── QuickTypeKeyboardService.kt   The keyboard: keys, AI bar, suggestion row, review card, voice
-├── KeyTouchLayout.kt             Touch handling: nearest key, multi-touch, rolling taps, space swipe
-├── WordEngine.kt                 Offline autocorrect, suggestions and next-word guesses
-├── BanglaPhonetic.kt             Banglish to Bangla script, plus spelling rules
-├── AiClient.kt                   AI providers, rewrite styles, Reply, ideas, tone check, translate
-├── LiveTranslate.kt              Voice translate: recording and languages
-├── MediaPanel.kt                 Emoji, clipboard, stickers and GIFs panel
-├── StickerStore.kt / StickerProvider.kt / StickerImportActivity.kt   Sticker storage and sharing
-├── KeySounds.kt                  Key sounds synthesised in code
-├── VoiceOrbView.kt               Voice listening animation
-├── KeyStylePreviewView.kt        Key style previews in settings
-├── ThemePalette.kt               Light and dark palettes and drawables
-├── SettingsActivity.kt           The app: setup, AI settings, keyboard settings
-├── Prefs.kt                      Settings and stats
-└── EmojiData.kt                  Emoji categories
+Who uses what (arrows point to the part being used):
 
-app/src/main/assets/              Word lists, next-word pairs, Bangla spellings
-tools/                            Scripts that build the word data (see DATA-SOURCES.md)
-docs/screenshots/                 README images
+```mermaid
+flowchart LR
+    subgraph keyboard["Keyboard"]
+        service["QuickTypeKeyboardService"]
+        touch["KeyTouchLayout"]
+        media["MediaPanel"]
+        voice["LiveTranslate, VoiceOrbView"]
+    end
+    subgraph app["App screens"]
+        settings["SettingsActivity"]
+        vaultui["VaultActivity,<br/>VaultUnlockActivity"]
+        addsticker["StickerImportActivity"]
+    end
+    subgraph shared["Shared parts"]
+        words["WordEngine, BanglaPhonetic"]
+        ai["AiClient"]
+        sounds["KeySounds"]
+        stickers["StickerStore, StickerProvider"]
+        vault["Vault"]
+        backup["Backup"]
+    end
+    service --> touch
+    service --> media
+    service --> voice
+    service --> words
+    service --> ai
+    service --> sounds
+    service --> vault
+    service --> stickers
+    media --> stickers
+    settings --> ai
+    settings --> sounds
+    settings --> vaultui
+    settings --> backup
+    vaultui --> vault
+    addsticker --> stickers
+    backup --> stickers
+    backup --> vault
 ```
+
+`Prefs` (settings) and `ThemePalette` (colours) are used almost everywhere, so they are left out of the
+diagram.
+
+| File (`app/src/main/java/com/example/quicktype/`) | What it does |
+|---|---|
+| `QuickTypeKeyboardService.kt` | The keyboard: keys, AI bar, suggestion row, review card, voice, login chips |
+| `KeyTouchLayout.kt` | Touch handling: nearest key, multi-touch, rolling taps, hold and slide |
+| `WordEngine.kt` | Offline autocorrect, suggestions and next-word guesses |
+| `BanglaPhonetic.kt` | Banglish to Bangla script, plus spelling rules |
+| `AiClient.kt` | AI providers, rewrite styles, Reply, ideas, tone check, translate |
+| `LiveTranslate.kt` | Voice translate: recording, reading aloud and languages |
+| `VoiceOrbView.kt` | Voice listening animation |
+| `MediaPanel.kt`, `EmojiData.kt` | Emoji, clipboard, stickers and GIFs panel |
+| `StickerStore.kt`, `StickerProvider.kt`, `StickerImportActivity.kt` | Sticker storage, sharing and import |
+| `Vault.kt` | Encrypted logins, locked with the phone's fingerprint or screen lock |
+| `VaultActivity.kt`, `VaultUnlockActivity.kt` | The vault screen and the unlock prompt |
+| `Backup.kt` | Backup and restore, with passwords locked by a passphrase |
+| `SettingsActivity.kt` | The app: setup, AI settings, keyboard settings, passwords and emails |
+| `KeySounds.kt`, `KeyStylePreviewView.kt`, `ThemePalette.kt` | Sounds, key style previews, colours |
+| `Prefs.kt` | Settings and stats |
+
+| Folder | What is in it |
+|---|---|
+| `app/src/main/assets/` | Word lists, next-word pairs, Bangla spellings |
+| `tools/` | Scripts that build the word data (see `DATA-SOURCES.md`) |
+| `docs/` | README images and the demo video |
 
 ## Building from source
 

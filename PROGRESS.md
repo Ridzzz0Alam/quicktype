@@ -1,9 +1,16 @@
 # QuickType progress
 
-Last updated: 2026-12-23. **v1.1 released** (GitHub release `v1.1`, APK attached): German and Spanish,
-number pad, saved emails and password vault, Google Drive backup, a pulse instead of the voice beep,
-and the AI Settings redesign. After v1.1 (2026-12-23): wide space bar,
-. and , moved to the 123 page, settings and vault buttons off the bottom bar, Password vault card in the app.
+Last updated: 2026-12-23. **v1.2 released** (GitHub release `v1.2`, APK attached): wide space bar, `.` and `,`
+on the 123 page, only the globe under the keys, Password vault card in the app, and the review fixes below.
+
+**Review fixes in v1.2**
+- Tested on the OnePlus 7: vault chip in username / phone boxes, hold emoji for the vault, `@` `/` `.` beside
+  space in email and web address boxes, 123 page row 3 aligned, login offer after a fast Enter and Strong
+  password, sound back about 0.8 s after Stop then Cancel, German ß (strasse, gross; Masse and dass kept),
+  typos next to ü ö ä ñ, AI test result under its row, new Passwords & emails sheet.
+- **Not tested yet:** the vault's delete question when the app is left (needs a saved login and fingerprint),
+  the passphrase show/hide eye (only shown when the vault has logins), clearing an old backup message,
+  a long AI test error, and the login offer in Chrome.
 
 ## What the keyboard does now
 
@@ -38,7 +45,7 @@ and the AI Settings redesign. After v1.1 (2026-12-23): wide space bar,
 
 **Saved emails and password vault** (`Vault.kt`, `VaultActivity.kt`, `VaultUnlockActivity.kt`)
 - Email fields (by type, or a hint/label with "email"): the strip shows saved emails (tap fills, replacing
-  a typed start), "+ Save email" (saves what is in the box) and "Passwords". Managed in the app: home screen -> Password vault card.
+  a typed start), "+ Save email" (saves what is in the box) and "Passwords". Username / phone boxes show "Passwords" too; holding the emoji key opens the vault in any box. Managed in the app: home screen -> Password vault card.
 - Vault: entries in one AES-GCM file in noBackupFilesDir; the Keystore key needs a fingerprint / screen
   lock unlock (valid 5 min; not invalidated by new fingerprints; removing the screen lock destroys it).
   The keyboard keeps the list 2 min; opening the vault always asks for fingerprint / PIN (no shortcut
