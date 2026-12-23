@@ -80,12 +80,15 @@ class WordEngine(context: Context, private val language: String = "en") {
         else -> CharArray(0)
     }
 
-    /** Neighbouring keys on this language's layout (German swaps y and z). */
-    private val nearTable: Array<BooleanArray> =
-        if (language == "de") buildNear(listOf("qwertzuiop", "asdfghjkl", "yxcvbnm")) else NEAR
+    /** Neighbouring keys on this language's layout (German swaps y and z; both have extra keys). */
+    private val nearTable: Array<BooleanArray> = when (language) {
+        "de" -> buildNear(listOf("qwertzuiopü", "asdfghjklöä", "yxcvbnm"))
+        "es" -> buildNear(listOf("qwertyuiop", "asdfghjklñ", "zxcvbnm"))
+        else -> NEAR
+    }
 
     private fun near(a: Char, b: Char): Boolean =
-        a in 'a'..'z' && b in 'a'..'z' && nearTable[a - 'a'][b - 'a']
+        a.code < NEAR_SIZE && b.code < NEAR_SIZE && nearTable[a.code][b.code]
 
     @Volatile private var en = Lexicon()
     @Volatile private var bn = Lexicon()
@@ -237,6 +240,7 @@ class WordEngine(context: Context, private val language: String = "en") {
                 // A real word that is normally capitalised: "i" -> "I", "monday" -> "Monday".
                 val form = en.formAt(idx)
                 if (form != key && typed == key && en.scores[idx] >= MIN_CAPITALIZE_SCORE) autocorrect = form
+                sharpSForm(key, idx)?.let { autocorrect = applyCase(typed, it) }
             } else if (!known) {
                 val best = corrections.firstOrNull { it.first.auto }
                 if (best != null) {
@@ -264,6 +268,22 @@ class WordEngine(context: Context, private val language: String = "en") {
             ranked.forEach { w -> if (w != typed && w !in this) add(w) }
         }.take(MAX_SUGGESTIONS)
         return Result(typed, suggestions, autocorrect)
+    }
+
+    /**
+     * "strasse" -> "Straße", "gross" -> "groß": the ss spelling is in the German word list too
+     * (it's common online), so it counts as known. It is fixed only if the ß spelling is far more
+     * common; pairs that are both real words ("Masse" / "Maße", "Busse" / "Buße") score close.
+     */
+    private fun sharpSForm(key: String, idx: Int): String? {
+        if (language != "de") return null
+        var at = key.indexOf("ss")
+        while (at >= 0) {
+            val i = en.indexOf(key.replaceRange(at, at + 2, "ß"))
+            if (i >= 0 && en.scores[i] - en.scores[idx] >= SHARP_S_MARGIN) return en.formAt(i)
+            at = key.indexOf("ss", at + 1)
+        }
+        return null
     }
 
     private class Ctx(val lang: Lang, val prev: String?)
@@ -392,6 +412,12 @@ class WordEngine(context: Context, private val language: String = "en") {
                 emit(String(chars), TRANSPOSE_COST)
             }
         }
+        // ss typed for ß ("draussen" -> "draußen").
+        if (language == "de" && ACCENT_COST <= maxCost) {
+            for (i in 0 until n - 1) {
+                if (w[i] == 's' && w[i + 1] == 's') emit(w.substring(0, i) + 'ß' + w.substring(i + 2), ACCENT_COST)
+            }
+        }
         val chars = w.toCharArray()
         for (i in 0 until n) {
             val orig = w[i]
@@ -454,6 +480,8 @@ class WordEngine(context: Context, private val language: String = "en") {
 
         /** A missing accent costs about as little as a missing apostrophe in English. */
         private const val ACCENT_COST = 40
+        /** How much more common the ß spelling must be to replace a known ss spelling. */
+        private const val SHARP_S_MARGIN = 100
 
         private fun isVowel(c: Char) = plainLetter(c) in "aeiouy"
 
@@ -465,6 +493,7 @@ class WordEngine(context: Context, private val language: String = "en") {
             'ó', 'ò', 'ô', 'ö' -> 'o'
             'ú', 'ù', 'û', 'ü' -> 'u'
             'ñ' -> 'n'
+            'ß' -> 's'
             else -> c
         }
 
@@ -475,13 +504,15 @@ class WordEngine(context: Context, private val language: String = "en") {
             "atleast" to "at least", "eachother" to "each other", "noone" to "no one",
         )
 
+        /** Covers a-z and the accented letters on the German and Spanish keys (ñ ä ö ü). */
+        private const val NEAR_SIZE = 256
         private val NEAR = buildNear(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"))
 
         private fun buildNear(rows: List<String>): Array<BooleanArray> {
-            val near = Array(26) { BooleanArray(26) }
+            val near = Array(NEAR_SIZE) { BooleanArray(NEAR_SIZE) }
             fun link(a: Char, b: Char) {
-                near[a - 'a'][b - 'a'] = true
-                near[b - 'a'][a - 'a'] = true
+                near[a.code][b.code] = true
+                near[b.code][a.code] = true
             }
             rows.forEachIndexed { r, row ->
                 row.forEachIndexed { j, c ->

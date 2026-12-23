@@ -163,6 +163,8 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var isEmailField = false
     /** A username-ish box (email, or a hint with user / login / phone): remembered for "Save login?". */
     private var isLoginNameField = false
+    /** A web address box: like email boxes, it gets a period key next to the space bar. */
+    private var isUrlField = false
     private var fieldPackage = ""
     private var loginFieldId = 0
     /** What the email / username or password box holds, read shortly after typing stops. */
@@ -430,6 +432,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         isPasswordField = isPassword(info)
         fieldAllowsWords = allowsWordFeatures(info)
         isEmailField = isEmail(info)
+        isUrlField = info.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            info.inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_URI
         isLoginNameField = isEmailField || run {
             val hint = "${info.hintText ?: ""} ${info.label ?: ""}".lowercase()
             listOf("user", "login", "phone", "mobile").any { it in hint }
@@ -841,11 +845,17 @@ class QuickTypeKeyboardService : InputMethodService() {
             // A shorter middle row sits indented, as on paper keyboards; a full one (ñ, ö ä) doesn't.
             if (r == 1 && !symbols && rows[1].length < rows[0].length) row.setPadding(dp(16), 0, dp(16), 0)
             rows[r].forEach { c -> row.addView(charKey(c, keyH)) }
+            // Eleven keys (German, Spanish): smaller gaps, so the keys themselves stay wide enough.
+            if (rows[r].length > 10) {
+                for (i in 0 until row.childCount) {
+                    (row.getChildAt(i).layoutParams as LinearLayout.LayoutParams).setMargins(dp(2), dp(4), dp(2), dp(4))
+                }
+            }
             keysContainer.addView(row)
         }
 
         // Row 3: shift + chars + backspace. On the symbols page period and comma take the
-        // place of shift, under @ and #.
+        // place of shift, right under @ and # (so backspace is one key wide there: ten in all).
         val row3 = newRow()
         val bnTyping = banglaTyping()
         if (symbols) {
@@ -868,13 +878,15 @@ class QuickTypeKeyboardService : InputMethodService() {
             row3.addView(shiftBtn)
         }
         rows[2].forEach { c -> row3.addView(charKey(c, keyH)) }
-        row3.addView(makeRepeatIconKey(R.drawable.ic_backspace, 1.5f, keyH) {
+        row3.addView(makeRepeatIconKey(R.drawable.ic_backspace, if (symbols) 1f else 1.5f, keyH) {
             click(KeyKind.DELETE)
             backspace()
         })
         keysContainer.addView(row3)
 
-        // Row 4: 123/ABC, emoji, wide space, orange Enter
+        // Row 4: 123/ABC, emoji, wide space, orange Enter. Email and web address boxes also get
+        // @ (or /) and a period beside the space bar, for typing ".com" without the 123 page.
+        val addressKeys = !symbols && (isEmailField || isUrlField)
         val row4 = newRow()
         row4.addView(makeTextKey(
             if (symbols) "ABC" else "123", 1.5f, keyH, special = true,
@@ -883,11 +895,19 @@ class QuickTypeKeyboardService : InputMethodService() {
             symbols = !symbols
             buildKeys()
         })
-        row4.addView(makeIconKey(R.drawable.ic_emoji, 1f, keyH, special = true) { showMediaPanel() }.apply {
-            contentDescription = "Emoji, clipboard and stickers"
+        row4.addView(makeIconKey(
+            R.drawable.ic_emoji, 1f, keyH, special = true,
+            onHold = { openVault() }, // works in every box, also logins the app doesn't label
+        ) { showMediaPanel() }.apply {
+            contentDescription = "Emoji, clipboard and stickers. Hold for passwords"
         })
+        if (addressKeys) {
+            val mark = if (isEmailField) "@" else "/"
+            row4.addView(makeTextKey(mark, 1f, keyH) { commit(mark) })
+        }
         row4.addView(makeTextKey(
-            if (lang == KeyboardLanguage.BANGLA && !bnTyping) KeyboardLanguage.ENGLISH.spaceLabel else lang.spaceLabel, 5.4f, keyH, sound = KeyKind.SPACE,
+            if (lang == KeyboardLanguage.BANGLA && !bnTyping) KeyboardLanguage.ENGLISH.spaceLabel else lang.spaceLabel,
+            if (addressKeys) 3.4f else 5.4f, keyH, sound = KeyKind.SPACE,
             onSlide = { steps -> moveCursor(steps) },
             slideNeedsHold = true,
         ) { typeSpace() }.apply {
@@ -895,6 +915,9 @@ class QuickTypeKeyboardService : InputMethodService() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * labelScale)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         })
+        if (addressKeys) {
+            row4.addView(makeTextKey(".", 1f, keyH, alternates = { PERIOD_ALTERNATES }) { commit(".") })
+        }
         row4.addView(makeIconKey(
             iconRes = R.drawable.ic_enter,
             weight = 1.8f,
@@ -970,7 +993,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         val key = makeTextKey(
             charLabel(c), 1f, heightPx,
             alternates = accents?.let { list ->
-                { if (shift != Shift.OFF) list.map { it.uppercase() } else list }
+                // Kotlin's uppercase of ß is "SS"; the key should give the capital letter.
+                { if (shift != Shift.OFF) list.map { if (it == "ß") "ẞ" else it.uppercase() } else list }
             },
         ) {
             if (c.isLetter() && banglaTyping()) typeBangla(charLabel(c)) else commit(charLabel(c))
@@ -985,6 +1009,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
     private fun newRow() = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
+        isBaselineAligned = false // labels differ in size, but the keys must sit level
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         )
@@ -1036,7 +1061,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun makeIconKey(
         iconRes: Int, weight: Float, heightPx: Int,
         special: Boolean = true, tint: Int = palette.kbKeyText,
-        sound: KeyKind = KeyKind.STANDARD, onClick: () -> Unit,
+        sound: KeyKind = KeyKind.STANDARD, onHold: (() -> Unit)? = null, onClick: () -> Unit,
     ): ImageView = ImageView(this).apply {
         setImageResource(iconRes)
         setColorFilter(tint)
@@ -1047,7 +1072,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         isClickable = true
         isSoundEffectsEnabled = false
         layoutParams = keyLayoutParams(weight, heightPx)
-        KeyTouchLayout.setAction(this, KeyAction(sound, onCommit = onClick))
+        KeyTouchLayout.setAction(this, KeyAction(sound, onHold = onHold, onCommit = onClick))
         setOnClickListener { // accessibility (TalkBack) only; touches go through KeyTouchLayout
             performKeyHaptic(it)
             click(sound)
@@ -1065,7 +1090,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             setColorFilter(palette.kbKeyText)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             val pad = iconPad()
-            setPadding(pad, pad, pad, pad)
+            val side = if (weight < 1.5f) minOf(pad, dp(5)) else pad // narrow key: keep the icon full size
+            setPadding(side, pad, side, pad)
             background = ThemePalette.keyDrawable(this@QuickTypeKeyboardService, palette, keyStyle, special = true)
             isClickable = true
             isSoundEffectsEnabled = false
@@ -2046,6 +2072,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             if (offer != null && loginOffer != null && !isPasswordField) return showLoginOffer(offer)
             if (isPasswordField) return showPasswordStrip()
             if (isEmailField) return showEmailStrip()
+            if (isLoginNameField) return showLoginNameStrip()
         }
 
         val clip = if (aiReviewOpen()) null else freshClipText()
@@ -2295,7 +2322,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (currentWord.isNotEmpty()) noteWordKept(currentWord.toString())
         resetWordTracking() // no autocorrect on Enter: it often sends the message straight away
         if (promptMode) return submitPrompt()
-        if (isLoginNameField || isPasswordField) captureField() // Enter often submits the sign-in
+        if (isLoginNameField || isPasswordField) captureNow() // Enter often submits the sign-in
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
@@ -3118,6 +3145,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun cancelVoice() {
         liveGen++
         livePendingLang = null
+        micClosed() // mutes first, so cancelling can't beep
         voiceRecorder?.let {
             voiceRecorder = null
             it.cancel()
@@ -3127,10 +3155,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             recognizer?.cancel()
         }
         if (listening) recognizer?.cancel()
-        if (micOpen) {
-            micClosed()
-            unmuteVoiceBeep(BEEP_TAIL_MS)
-        }
+        // Also after Stop then Cancel, when the mic had already closed: no result will come to unmute.
+        if (beepMutedStreams.isNotEmpty()) unmuteVoiceBeep(BEEP_TAIL_MS)
         hideVoicePanel()
     }
 
@@ -3552,6 +3578,21 @@ class QuickTypeKeyboardService : InputMethodService() {
         showChipRow(chips)
     }
 
+    /** Username or phone box: the vault, and what was just copied (this row replaces the clipboard one). */
+    private fun showLoginNameStrip() {
+        val fill = if (Vault.hasLoginFor(this, fieldPackage)) "Fill ${appName(fieldPackage)} login" else "Passwords"
+        val chips = mutableListOf<View>(stripChip(fill, accent = true) { openVault() })
+        freshClipText()?.let { clip ->
+            val line = clip.replace('\n', ' ').trim()
+            chips += stripChip("Paste " + if (line.length > 24) line.take(24) + "…" else line, accent = false) {
+                dismissedClipText = clip
+                commit(clip)
+                refreshIdleStrip()
+            }
+        }
+        showChipRow(chips)
+    }
+
     /** Password field: fill from the vault, make a strong password, and a reminder that AI is off. */
     private fun showPasswordStrip() {
         val fill = if (Vault.hasLoginFor(this, fieldPackage)) "Fill ${appName(fieldPackage)} login" else "Fill from vault"
@@ -3574,10 +3615,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         val pw = Vault.generatePassword()
         resetWordTracking()
-        ic.commitText(pw, 1)
-        expectedCursor = -1
         passwordFromVault = false
-        captureNow()
+        commitAndCapture(ic, pw)
         setStatus("Strong password typed. You'll be asked to save it")
     }
 
@@ -3591,7 +3630,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             val before = runCatching { ic.getTextBeforeCursor(200, 0) }.getOrNull() ?: return@execute
             val after = runCatching { ic.getTextAfterCursor(200, 0) }.getOrNull() ?: return@execute
             main.post {
-                if (gen != fieldGen) return@post // the box changed meanwhile
+                // The box changed meanwhile, or a newer reading is there or on its way.
+                if (gen != fieldGen || seq != readSeq.get()) return@post
                 capturedText = before.toString() + after.toString()
                 capturedCursor = before.length
             }
@@ -3622,17 +3662,49 @@ class QuickTypeKeyboardService : InputMethodService() {
     }
 
     /**
-     * Reads the box right after the keyboard itself put text in (a tap, not every key). The app
-     * reports the new cursor a moment later, so the reading counts as current from then on.
+     * Reads the box on Enter. The app may not have reported the cursor for the last letters yet,
+     * so the reading's own cursor counts as the current one.
      */
     private fun captureNow() {
         if (!isLoginNameField && !isPasswordField) return
+        // With text selected, the reading would miss the selected part.
+        if (!runCatching { currentInputConnection?.getSelectedText(0) }.getOrNull().isNullOrEmpty()) return
+        val before = capturedText
+        capturedText = null
         captureField()
-        // Right now selEnd is still the old cursor; the reading is current at the new one.
-        val text = capturedText ?: return
+        val text = capturedText
+        if (text == null) { // couldn't be read: keep the last reading
+            capturedText = before
+            return
+        }
+        readSeq.incrementAndGet() // a slower background reading is older than this one
         capturedCursor = capturedCursor.coerceAtMost(text.length)
         selStart = capturedCursor
         selEnd = capturedCursor
+    }
+
+    /**
+     * Types [text] (over the last [replacing] characters) and notes what an email, username or
+     * password box now holds. That is worked out from what was there before: right after typing,
+     * browsers can still answer with the old text. If the app changes it (a length limit, say),
+     * the cursor it reports won't match and the box is read again.
+     */
+    private fun commitAndCapture(ic: InputConnection, text: String, replacing: Int = 0) {
+        val capture = isLoginNameField || isPasswordField
+        val before = if (capture) runCatching { ic.getTextBeforeCursor(200, 0) }.getOrNull() else null
+        val after = if (capture) runCatching { ic.getTextAfterCursor(200, 0) }.getOrNull() else null
+        ic.beginBatchEdit()
+        if (replacing > 0) ic.deleteSurroundingText(replacing, 0)
+        ic.commitText(text, 1)
+        ic.endBatchEdit()
+        expectedCursor = -1
+        if (before == null || after == null) return
+        readSeq.incrementAndGet()
+        val head = before.dropLast(replacing).toString() + text
+        capturedText = head + after
+        capturedCursor = head.length
+        selStart = head.length
+        selEnd = head.length
     }
 
     /** A message for the next box (the one leaving can't show it any more). */
@@ -3708,7 +3780,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (!offer.update) strip.addView(stripChip("Never", accent = false) {
             Prefs.addNeverSaveApp(this, offer.app)
             loginOffer = null
-            setStatus("Won't ask for ${offer.appName} again (turn it back on in Keyboard Settings)")
+            setStatus("Won't ask for ${offer.appName} again. Undo it in the app: Password vault")
         })
         strip.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_close)
@@ -3751,12 +3823,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         resetWordTracking()
         val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
         val typed = before.takeLastWhile { !it.isWhitespace() }
-        ic.beginBatchEdit()
-        if (typed.isNotEmpty() && email.startsWith(typed, ignoreCase = true)) ic.deleteSurroundingText(typed.length, 0)
-        ic.commitText(email, 1)
-        ic.endBatchEdit()
-        expectedCursor = -1
-        captureNow()
+        val replacing = if (email.startsWith(typed, ignoreCase = true)) typed.length else 0
+        commitAndCapture(ic, email, replacing)
     }
 
     private fun saveTypedEmail() {
@@ -3890,13 +3958,11 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun typeSecret(text: String, close: Boolean) {
         val ic = currentInputConnection ?: return
         resetWordTracking()
-        ic.commitText(text, 1)
-        expectedCursor = -1
         if (isPasswordField) {
             passwordFromVault = true
             loginOffer = null // an offer for a half-typed password from before the vault opened
         }
-        captureNow()
+        commitAndCapture(ic, text)
         if (close) hideMediaPanel()
     }
 

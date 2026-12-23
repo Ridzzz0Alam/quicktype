@@ -34,6 +34,8 @@ class VaultActivity : Activity() {
     private var pendingSave: List<VaultEntry>? = null
     private var pendingDone: (() -> Unit)? = null
     private var openDialog: Dialog? = null
+    /** "Delete this login?", which can sit on top of [openDialog]. */
+    private var confirmDialog: Dialog? = null
     private var unlocked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,7 +65,7 @@ class VaultActivity : Activity() {
             })
             addView(TextView(this@VaultActivity).apply {
                 text = "Saved only on this phone and locked with your fingerprint or screen lock. " +
-                    "In an email or password box, tap Passwords or Fill above the keys to use a login. Passwords are never " +
+                    "In a login box, tap Passwords or Fill above the keys to use a login, or hold the emoji key anywhere. Passwords are never " +
                     "copied, sent to the AI or learned as words."
                 setTextColor(p.textMuted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -117,6 +119,8 @@ class VaultActivity : Activity() {
     }
 
     override fun onDestroy() {
+        confirmDialog?.dismiss()
+        confirmDialog = null
         openDialog?.dismiss()
         openDialog = null
         super.onDestroy()
@@ -274,6 +278,8 @@ class VaultActivity : Activity() {
 
     private fun confirmDelete(entry: VaultEntry, onConfirm: () -> Unit) {
         val dialog = Dialog(this)
+        confirmDialog = dialog
+        dialog.setOnDismissListener { if (confirmDialog === dialog) confirmDialog = null }
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_SECURE)

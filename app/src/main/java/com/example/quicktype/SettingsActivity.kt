@@ -78,6 +78,13 @@ class SettingsActivity : Activity() {
     private lateinit var chevAi: ImageView
     private lateinit var testInput: EditText
 
+    // Password vault card
+    private lateinit var cardVault: View
+    private lateinit var icVaultCard: ImageView
+    private lateinit var tvVaultTitle: TextView
+    private lateinit var tvVaultSub: TextView
+    private lateinit var chevVault: ImageView
+
     private var palette: AppPalette = ThemePalette.Light
     private lateinit var sounds: KeySounds
 
@@ -111,7 +118,7 @@ class SettingsActivity : Activity() {
         maybeOpenStickerPicker(intent)
 
         cardAi.setOnClickListener { showAiSettingsSheet() }
-        findViewById<View>(R.id.card_vault).setOnClickListener { showVaultSheet(palette) }
+        cardVault.setOnClickListener { showVaultSheet(palette) }
 
         findViewById<View>(R.id.card_stat_prompts).setOnClickListener { showSessionsSheet(onlyVoice = false) }
         findViewById<View>(R.id.card_stat_rewrites).setOnClickListener { showSessionsSheet(onlyVoice = false) }
@@ -212,6 +219,11 @@ class SettingsActivity : Activity() {
         tvAiModel = findViewById(R.id.tv_ai_model)
         tvAiStatus = findViewById(R.id.tv_ai_status)
         chevAi = findViewById(R.id.chev_ai)
+        cardVault = findViewById(R.id.card_vault)
+        icVaultCard = findViewById(R.id.ic_vault_card)
+        tvVaultTitle = findViewById(R.id.tv_vault_title)
+        tvVaultSub = findViewById(R.id.tv_vault_sub)
+        chevVault = findViewById(R.id.chev_vault)
         testInput = findViewById(R.id.edit_test)
         keepTryBoxAboveKeyboard()
         // Let the test box accept stickers/GIFs from the keyboard, so they can be tried here.
@@ -317,16 +329,15 @@ class SettingsActivity : Activity() {
         refreshAiCard()
 
         // Password vault card
-        findViewById<View>(R.id.card_vault).background = ThemePalette.selectableRounded(
+        cardVault.background = ThemePalette.selectableRounded(
             this, fill = p.cardBg, pressedFill = p.pillBg, stroke = p.cardBorder, radiusDp = 18f,
         )
-        findViewById<ImageView>(R.id.ic_vault_card).apply {
-            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.brandSoft, radiusDp = 11f)
-            setColorFilter(p.brandStart)
-        }
-        findViewById<TextView>(R.id.tv_vault_title).setTextColor(p.textPrimary)
-        findViewById<TextView>(R.id.tv_vault_sub).setTextColor(p.textMuted)
-        findViewById<ImageView>(R.id.chev_vault).setColorFilter(p.textMuted)
+        icVaultCard.background = ThemePalette.roundedCard(this, fill = p.brandSoft, radiusDp = 11f)
+        icVaultCard.setColorFilter(p.brandStart)
+        tvVaultTitle.setTextColor(p.textPrimary)
+        tvVaultSub.setTextColor(p.textMuted)
+        chevVault.setColorFilter(p.textMuted)
+        refreshVaultCard()
 
         // Try-it card
         findViewById<View>(R.id.card_try).background =
@@ -343,6 +354,22 @@ class SettingsActivity : Activity() {
         updateHeaderPill()
         refreshSetupPills()
         refreshAiCard()
+        refreshVaultCard()
+    }
+
+    /** "2 emails · Vault on". The number of logins isn't shown: that would need the vault unlocked. */
+    private fun refreshVaultCard() {
+        val emails = Prefs.savedEmails(this).size
+        val vault = when {
+            !Vault.deviceSecure(this) -> "Vault needs a screen lock"
+            Vault.hasData(this) -> "Vault on"
+            else -> "Vault empty"
+        }
+        tvVaultSub.text = when (emails) {
+            0 -> vault
+            1 -> "1 email · $vault"
+            else -> "$emails emails · $vault"
+        }
     }
 
     private fun refreshAiCard() {
@@ -451,36 +478,7 @@ class SettingsActivity : Activity() {
         }
         sheet.addView(dragHandle(p))
 
-        // Header, like the one in Keyboard Settings
-        sheet.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_sparkles)
-            setColorFilter(p.onBrand)
-            background = ThemePalette.orangeCircle(p)
-            setPadding(dp(13), dp(13), dp(13), dp(13))
-            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(12)
-            }
-        })
-        sheet.addView(TextView(this).apply {
-            text = "AI Settings"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
-        })
-        sheet.addView(TextView(this).apply {
-            text = "Provider, model and behavior"
-            setTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(2); bottomMargin = dp(18) }
-        })
+        addSheetHeader(sheet, R.drawable.ic_sparkles, "AI Settings", "Provider, model and behavior", p)
 
         fun divider() = View(this).apply {
             setBackgroundColor(p.divider)
@@ -550,7 +548,6 @@ class SettingsActivity : Activity() {
             onChanged: (String) -> Unit,
             isLoading: () -> Boolean,
         ): Pair<LinearLayout, EditText> {
-            var visible = false
             val input = EditText(this).apply {
                 isSingleLine = true
                 background = null
@@ -568,22 +565,7 @@ class SettingsActivity : Activity() {
                     }
                 })
             }
-            val eye = ImageView(this).apply {
-                setImageResource(R.drawable.ic_eye)
-                setColorFilter(p.textMuted)
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                background = ThemePalette.softCircle(Color.TRANSPARENT, p.pillBg)
-                contentDescription = "Show or hide API key"
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-                setOnClickListener {
-                    visible = !visible
-                    val sel = input.selectionEnd.coerceAtLeast(0)
-                    input.inputType = InputType.TYPE_CLASS_TEXT or
-                        if (visible) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    input.setSelection(sel.coerceAtMost(input.text.length))
-                    setImageResource(if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye)
-                }
-            }
+            val eye = showHideEye(p, input, "Show or hide API key")
             val paste = TextView(this).apply {
                 text = "Paste"
                 setTextColor(p.brandStart)
@@ -634,12 +616,10 @@ class SettingsActivity : Activity() {
         val testStatusText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            gravity = Gravity.END
-            maxLines = 2
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(12)
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(4) }
         }
 
         var loadingMainKey = false
@@ -740,9 +720,9 @@ class SettingsActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             typeface = Typeface.DEFAULT_BOLD
         }
+        // The result goes under the label, full width: error messages can be long.
         modelCard.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
             background = ThemePalette.selectableRounded(
@@ -1202,36 +1182,7 @@ class SettingsActivity : Activity() {
         sheet.addView(dragHandle(p))
 
         // Header: Orange circle icon + Title + Subtitle (matching Design/07 & 11)
-        val headerIcon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_sliders)
-            setColorFilter(p.onBrand)
-            background = ThemePalette.orangeCircle(p)
-            setPadding(dp(13), dp(13), dp(13), dp(13))
-            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(12)
-            }
-        }
-        sheet.addView(headerIcon)
-        sheet.addView(TextView(this).apply {
-            text = "Keyboard Settings"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        })
-        sheet.addView(TextView(this).apply {
-            text = "Customize your typing experience"
-            setTextColor(p.textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(2); bottomMargin = dp(18) }
-        })
+        addSheetHeader(sheet, R.drawable.ic_sliders, "Keyboard Settings", "Customize your typing experience", p)
 
         // 1. NUMBER ROW section (Design/07.jpg)
         sheet.addView(sheetSectionTitle("NUMBER ROW", p))
@@ -1801,7 +1752,16 @@ class SettingsActivity : Activity() {
 
         applyBottomSheetInsets(sheet, dp(28))
         val scroll = wrapInSheetScroll(sheet)
-        dialog.setOnDismissListener { refreshStickerGrid = null }
+        val shownStatus = backupStatus
+        dialog.setOnDismissListener {
+            refreshStickerGrid = null
+            // A result that was on screen is old news next time; one still on its way will show then.
+            if (backupStatus === shownStatus) {
+                backupStatus = null
+                backupButtons.clear()
+                if (!backupBusy) restoreSummary = null
+            }
+        }
         dialog.setContentView(scroll)
         dialog.show()
     }
@@ -1812,70 +1772,54 @@ class SettingsActivity : Activity() {
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ThemePalette.topRounded(this@SettingsActivity, p.sheetBg, radiusDp = 28f)
-            setPadding(dp(20), dp(12), dp(20), dp(24))
+            setPadding(dp(20), dp(12), dp(20), dp(28))
         }
-        sheet.addView(dragHandle(p))
-        sheet.addView(TextView(this).apply {
-            text = "Passwords & emails"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10); bottomMargin = dp(14) }
-        })
-        sheet.addView(LinearLayout(this).apply {
+        fun card() = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.cardBg, stroke = p.cardBorder, radiusDp = 16f)
-            setPadding(dp(14), dp(6), dp(14), dp(10))
-            addView(LinearLayout(this@SettingsActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(12), 0, dp(4))
-                background = ThemePalette.selectableRounded(this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 10f)
-                addView(LinearLayout(this@SettingsActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(10)
-                    }
-                    addView(TextView(this@SettingsActivity).apply {
-                        text = "Open password vault"
-                        setTextColor(p.textPrimary)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        typeface = Typeface.DEFAULT_BOLD
-                    })
-                    addView(TextView(this@SettingsActivity).apply {
-                        text = "View, add, edit or delete logins"
-                        setTextColor(p.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    })
-                })
-                addView(ImageView(this@SettingsActivity).apply {
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        sheet.addView(dragHandle(p))
+        addSheetHeader(sheet, R.drawable.ic_key, "Passwords & emails", "Saved logins and quick-fill emails", p)
+
+        sheet.addView(sheetSectionTitle("PASSWORDS", p))
+        sheet.addView(card().apply {
+            addView(settingRow(p, R.drawable.ic_key, "Open password vault", "View, add, edit or delete logins",
+                ImageView(this@SettingsActivity).apply {
                     setImageResource(R.drawable.ic_chevron_right)
                     setColorFilter(p.textMuted)
-                    layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-                })
+                    layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+                }).apply {
+                background = ThemePalette.selectableRounded(this@SettingsActivity, fill = Color.TRANSPARENT, pressedFill = p.pillBg, radiusDp = 10f)
                 setOnClickListener { startActivity(Intent(this@SettingsActivity, VaultActivity::class.java)) }
             })
-            addView(settingSwitchRow(p, "Offer to save passwords",
-                "Ask to save new logins", Prefs.offerSavePasswords(this@SettingsActivity)) {
+            // "Never" on the keyboard's Save card is per app; switching this off and on asks for all again.
+            val never = Prefs.neverSaveApps(this@SettingsActivity).size
+            val sub = if (never == 0) "Ask to save new logins"
+            else "Never for $never app${if (never == 1) "" else "s"}. Turn off and on to ask again"
+            addView(settingSwitchRow(p, "Offer to save passwords", sub,
+                Prefs.offerSavePasswords(this@SettingsActivity), iconRes = R.drawable.ic_save_login) {
                 Prefs.setOfferSavePasswords(this@SettingsActivity, it)
                 if (it) Prefs.clearNeverSaveApps(this@SettingsActivity)
             })
-            addView(View(this@SettingsActivity).apply {
-                setBackgroundColor(p.divider)
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                    topMargin = dp(12)
-                }
-            })
+        })
+
+        sheet.addView(sheetSectionTitle("EMAILS", p).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(20) }
+        })
+        sheet.addView(card().apply {
             addView(savedEmailsEditor(p))
-            addView(settingSwitchRow(p, "Auto-save emails",
-                "Save new emails automatically", Prefs.autoSaveEmails(this@SettingsActivity)) {
+            addView(settingSwitchRow(p, "Auto-save emails", "Save new emails automatically",
+                Prefs.autoSaveEmails(this@SettingsActivity), iconRes = R.drawable.ic_check) {
                 Prefs.setAutoSaveEmails(this@SettingsActivity, it)
             })
         })
-        applyBottomSheetInsets(sheet, dp(24))
+        applyBottomSheetInsets(sheet, dp(28))
         dialog.setContentView(wrapInSheetScroll(sheet))
         dialog.show()
     }
@@ -1902,12 +1846,13 @@ class SettingsActivity : Activity() {
         val tips = listOf(
             "✨ Ask" to "Type a custom AI prompt · hold for settings",
             "🎙 Voice" to "Speak to translate",
-            "Globe" to "Tap for Bangla · hold to translate",
+            "Globe" to "Tap for your next language · hold to translate",
             "Space" to "Hold and slide to move cursor",
             "Letters" to "Hold for accents (é, ö, ő…)",
             ". key" to "On the 123 page, hold for more marks",
             "123" to "Hold for full number pad",
-            "Passwords" to "Shown above the keys in email and password boxes",
+            "Emoji" to "Hold to open your passwords in any box",
+            "Passwords" to "Also shown above the keys in login boxes",
         )
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2043,11 +1988,13 @@ class SettingsActivity : Activity() {
         return box
     }
 
-    private fun settingSwitchRow(p: AppPalette, title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit): View =
+    /** One line of a settings card: icon, title, what it does, and a switch, button or arrow. */
+    private fun settingRow(p: AppPalette, iconRes: Int?, title: String, sub: String, trailing: View): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, dp(4))
+            setPadding(0, dp(8), 0, dp(8))
+            if (iconRes != null) addView(iconBadge(iconRes, p))
             addView(LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -2065,35 +2012,20 @@ class SettingsActivity : Activity() {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 })
             })
-            addView(styledSwitch(p, checked, onChange))
+            addView(trailing)
         }
+
+    private fun settingSwitchRow(
+        p: AppPalette, title: String, sub: String, checked: Boolean, iconRes: Int? = null, onChange: (Boolean) -> Unit,
+    ): View = settingRow(p, iconRes, title, sub, styledSwitch(p, checked, onChange))
 
     /** Saved emails: offered as chips in email fields; add or remove them here. */
     private fun savedEmailsEditor(p: AppPalette): View {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun rebuild() {
             box.removeAllViews()
-            box.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(LinearLayout(this@SettingsActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(10)
-                    }
-                    addView(TextView(this@SettingsActivity).apply {
-                        text = "Saved emails"
-                        setTextColor(p.textPrimary)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        typeface = Typeface.DEFAULT_BOLD
-                    })
-                    addView(TextView(this@SettingsActivity).apply {
-                        text = "Quick-fill chips in email fields"
-                        setTextColor(p.textMuted)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    })
-                })
-                addView(TextView(this@SettingsActivity).apply {
+            box.addView(settingRow(p, R.drawable.ic_mail, "Saved emails", "Quick-fill chips in email fields",
+                TextView(this).apply {
                     text = "+ Add"
                     setTextColor(p.brandStart)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -2101,8 +2033,7 @@ class SettingsActivity : Activity() {
                     background = ThemePalette.selectableRounded(this@SettingsActivity, fill = p.brandSoft, pressedFill = p.pillBg, radiusDp = 10f)
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                     setOnClickListener { showAddEmailDialog(p) { rebuild() } }
-                })
-            })
+                }))
             Prefs.savedEmails(this).forEach { email ->
                 box.addView(LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -2111,7 +2042,7 @@ class SettingsActivity : Activity() {
                     setPadding(dp(12), dp(4), dp(4), dp(4))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(8) }
+                    ).apply { bottomMargin = dp(8) }
                     addView(TextView(this@SettingsActivity).apply {
                         text = email
                         maxLines = 1
@@ -2733,6 +2664,39 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** The big sheets' header: an orange circle with an icon, then a title and a line about the sheet. */
+    private fun addSheetHeader(sheet: LinearLayout, iconRes: Int, title: String, sub: String, p: AppPalette) {
+        sheet.addView(ImageView(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(p.onBrand)
+            background = ThemePalette.orangeCircle(p)
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(12)
+            }
+        })
+        sheet.addView(TextView(this).apply {
+            text = title
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10) }
+        })
+        sheet.addView(TextView(this).apply {
+            text = sub
+            setTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(2); bottomMargin = dp(18) }
+        })
+    }
+
     private fun sheetSectionTitle(label: String, p: AppPalette): TextView = TextView(this).apply {
         text = label
         setTextColor(p.textMuted)
@@ -3001,18 +2965,50 @@ class SettingsActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    private fun passphraseField(p: AppPalette, hintText: String) = EditText(this).apply {
-        hint = hintText
-        isSingleLine = true
-        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        setTextColor(p.textPrimary)
-        setHintTextColor(p.textMuted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, stroke = p.cardBorder, radiusDp = 12f)
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) }
+    /** The eye next to a hidden text box: tap to show what was typed, tap again to hide it. */
+    private fun showHideEye(p: AppPalette, input: EditText, description: String) = ImageView(this).apply {
+        var visible = false
+        setImageResource(R.drawable.ic_eye)
+        setColorFilter(p.textMuted)
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        background = ThemePalette.softCircle(Color.TRANSPARENT, p.pillBg)
+        contentDescription = description
+        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+        setOnClickListener {
+            visible = !visible
+            val sel = input.selectionEnd.coerceAtLeast(0)
+            input.inputType = InputType.TYPE_CLASS_TEXT or
+                if (visible) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+            input.setSelection(sel.coerceAtMost(input.text.length))
+            setImageResource(if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye)
+        }
+    }
+
+    /** A passphrase box with a show/hide eye: the row to add to the sheet, and the box itself. */
+    private fun passphraseField(p: AppPalette, hintText: String): Pair<View, EditText> {
+        val input = EditText(this).apply {
+            hint = hintText
+            isSingleLine = true
+            background = null
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(p.textPrimary)
+            setHintTextColor(p.textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(dp(14), dp(12), dp(4), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ThemePalette.roundedCard(this@SettingsActivity, fill = p.inputBg, stroke = p.cardBorder, radiusDp = 12f)
+            setPadding(0, 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            addView(input)
+            addView(showHideEye(p, input, "Show or hide passphrase"))
+        }
+        return row to input
     }
 
     private fun sheetTitle(p: AppPalette, text: String, sub: String): List<View> = listOf(
@@ -3036,8 +3032,8 @@ class SettingsActivity : Activity() {
         val dialog = createBottomSheetDialog()
         val vaultLocked = Vault.hasData(this) && !Vault.deviceSecure(this)
         val hasVault = Vault.hasData(this) && !vaultLocked
-        val pass1 = passphraseField(p, "Backup passphrase (8+ characters)")
-        val pass2 = passphraseField(p, "Type it again")
+        val (pass1Row, pass1) = passphraseField(p, "Backup passphrase (8+ characters)")
+        val (pass2Row, pass2) = passphraseField(p, "Type it again")
         val error = TextView(this).apply {
             setTextColor(p.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -3046,8 +3042,8 @@ class SettingsActivity : Activity() {
         var include = hasVault
         val passBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(pass1)
-            addView(pass2)
+            addView(pass1Row)
+            addView(pass2Row)
             addView(TextView(this@SettingsActivity).apply {
                 text = "You'll need this passphrase to restore your passwords. Nobody can recover it if it's lost."
                 setTextColor(p.textMuted)
@@ -3235,7 +3231,7 @@ class SettingsActivity : Activity() {
     /** Restore, step 2: the passphrase that opens the backup's passwords. */
     private fun showRestorePasswordsSheet(p: AppPalette, vault: org.json.JSONObject, count: Int) {
         val dialog = createBottomSheetDialog()
-        val pass = passphraseField(p, "Backup passphrase")
+        val (passRow, pass) = passphraseField(p, "Backup passphrase")
         val error = TextView(this).apply {
             setTextColor(p.brandStart)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -3247,7 +3243,7 @@ class SettingsActivity : Activity() {
             setPadding(dp(20), dp(12), dp(20), dp(24))
             addView(dragHandle(p))
             sheetTitle(p, "Restore passwords", "This backup has $count password${if (count == 1) "" else "s"}. Type the passphrase you chose when you made it.").forEach { addView(it) }
-            addView(pass)
+            addView(passRow)
             addView(error)
             val open = backupButton(p, "Restore passwords", filled = true) {}
             open.setOnClickListener {
