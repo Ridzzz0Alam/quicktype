@@ -529,8 +529,6 @@ object Prefs {
             !nextWordSuggestions(ctx) ||
             !clipboardHistoryEnabled(ctx) ||
             snippets(ctx).isNotEmpty() ||
-            !autoSaveEmails(ctx) ||
-            !offerSavePasswords(ctx) ||
             keyboardHeight(ctx) != 100 ||
             keyLabelSize(ctx) != 100 ||
             !keyPreview(ctx) ||

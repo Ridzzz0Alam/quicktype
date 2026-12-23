@@ -63,7 +63,7 @@ class VaultActivity : Activity() {
             })
             addView(TextView(this@VaultActivity).apply {
                 text = "Saved only on this phone and locked with your fingerprint or screen lock. " +
-                    "On the keyboard, tap the key under the keys to fill a login. Passwords are never " +
+                    "In an email or password box, tap Passwords or Fill above the keys to use a login. Passwords are never " +
                     "copied, sent to the AI or learned as words."
                 setTextColor(p.textMuted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)

@@ -241,9 +241,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private var labelScale = 1f
     private var oneHanded = OneHanded.OFF
     private lateinit var keysWrapper: LinearLayout
-    private lateinit var btnKbSettings: ImageView
     private lateinit var btnKbTranslate: ImageView
-    private lateinit var btnKbVault: ImageView
     private lateinit var btnHideKeyboard: ImageView
     private var sideColumn: LinearLayout? = null
     /** ";" was just typed at the start of a word: the next word may be a text shortcut. */
@@ -306,20 +304,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         rootView = root.findViewById(R.id.keyboard_root)
         keysContainer = root.findViewById(R.id.keys)
         keysWrapper = root.findViewById(R.id.keys_wrapper)
-        btnKbSettings = root.findViewById(R.id.btn_kb_settings)
         btnKbTranslate = root.findViewById(R.id.btn_kb_translate)
-        btnKbVault = root.findViewById(R.id.btn_kb_vault)
-        btnKbVault.setOnClickListener {
-            performKeyHaptic(it)
-            click(KeyKind.STANDARD)
-            openVault()
-        }
         btnHideKeyboard = root.findViewById(R.id.btn_hide_keyboard)
-        btnKbSettings.setOnClickListener {
-            performKeyHaptic(it)
-            click(KeyKind.STANDARD)
-            openSettings()
-        }
         // Globe: tap switches English <-> Bangla (like swiping the space bar); hold for the Translate languages.
         btnKbTranslate.setOnClickListener {
             performKeyHaptic(it)
@@ -648,11 +634,7 @@ class QuickTypeKeyboardService : InputMethodService() {
 
         btnHideKeyboard.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
         btnHideKeyboard.setColorFilter(p.kbKeyText)
-        btnKbSettings.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
-        btnKbSettings.setColorFilter(p.kbKeyText)
         btnKbTranslate.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
-        btnKbVault.background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
-        btnKbVault.setColorFilter(p.kbKeyText)
         tintGlobe()
 
         buildToolbar()
@@ -862,10 +844,18 @@ class QuickTypeKeyboardService : InputMethodService() {
             keysContainer.addView(row)
         }
 
-        // Row 3: shift + chars + backspace
+        // Row 3: shift + chars + backspace. On the symbols page period and comma take the
+        // place of shift, under @ and #.
         val row3 = newRow()
+        val bnTyping = banglaTyping()
         if (symbols) {
-            row3.addView(spacer(1.5f, keyH))
+            if (bnTyping) {
+                row3.addView(makeTextKey("।", 1f, keyH, alternates = { BANGLA_PERIOD_ALTERNATES }) { commit("।") })
+            } else {
+                val marks = if (lang == KeyboardLanguage.SPANISH) SPANISH_PERIOD_ALTERNATES else PERIOD_ALTERNATES
+                row3.addView(makeTextKey(".", 1f, keyH, alternates = { marks }) { commit(".") })
+            }
+            row3.addView(makeTextKey(",", 1f, keyH) { commit(",") })
         } else {
             val shiftBtn = makeIconKey(
                 iconRes = if (shift == Shift.OFF) R.drawable.ic_shift else R.drawable.ic_shift_filled,
@@ -884,7 +874,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         })
         keysContainer.addView(row3)
 
-        // Row 4: 123/ABC, comma, space ("quicktype" in orange), period, orange Enter
+        // Row 4: 123/ABC, emoji, wide space, orange Enter
         val row4 = newRow()
         row4.addView(makeTextKey(
             if (symbols) "ABC" else "123", 1.5f, keyH, special = true,
@@ -896,10 +886,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         row4.addView(makeIconKey(R.drawable.ic_emoji, 1f, keyH, special = true) { showMediaPanel() }.apply {
             contentDescription = "Emoji, clipboard and stickers"
         })
-        row4.addView(makeTextKey(",", 1f, keyH) { commit(",") })
-        val bnTyping = banglaTyping()
         row4.addView(makeTextKey(
-            if (lang == KeyboardLanguage.BANGLA && !bnTyping) KeyboardLanguage.ENGLISH.spaceLabel else lang.spaceLabel, 3.4f, keyH, sound = KeyKind.SPACE,
+            if (lang == KeyboardLanguage.BANGLA && !bnTyping) KeyboardLanguage.ENGLISH.spaceLabel else lang.spaceLabel, 5.4f, keyH, sound = KeyKind.SPACE,
             onSlide = { steps -> moveCursor(steps) },
             slideNeedsHold = true,
         ) { typeSpace() }.apply {
@@ -907,12 +895,6 @@ class QuickTypeKeyboardService : InputMethodService() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * labelScale)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         })
-        if (bnTyping) {
-            row4.addView(makeTextKey("।", 1f, keyH, alternates = { BANGLA_PERIOD_ALTERNATES }) { commit("।") })
-        } else {
-            val marks = if (lang == KeyboardLanguage.SPANISH) SPANISH_PERIOD_ALTERNATES else PERIOD_ALTERNATES
-            row4.addView(makeTextKey(".", 1f, keyH, alternates = { marks }) { commit(".") })
-        }
         row4.addView(makeIconKey(
             iconRes = R.drawable.ic_enter,
             weight = 1.8f,
@@ -1012,10 +994,6 @@ class QuickTypeKeyboardService : InputMethodService() {
         LinearLayout.LayoutParams(0, heightPx, weight).apply {
             setMargins(dp(3), dp(4), dp(3), dp(4))
         }
-
-    private fun spacer(weight: Float, heightPx: Int): View = View(this).apply {
-        layoutParams = keyLayoutParams(weight, heightPx)
-    }
 
     private fun makeTextKey(
         label: String, weight: Float, heightPx: Int,

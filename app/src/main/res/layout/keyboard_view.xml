@@ -401,7 +401,7 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Bottom bar (12dp gap above it so space-row taps do not hit it): settings, the Bangla globe and the password key on the left, hide the keyboard on the right -->
+    <!-- Bottom bar (12dp gap above it so space-row taps do not hit it): the language / Translate globe on the left, hide the keyboard on the right -->
     <LinearLayout
         android:id="@+id/bottom_bar"
         android:layout_width="match_parent"
@@ -413,36 +413,14 @@
         android:paddingEnd="14dp">
 
         <ImageView
-            android:id="@+id/btn_kb_settings"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:clickable="true"
-            android:contentDescription="QuickType settings"
-            android:focusable="true"
-            android:padding="7dp"
-            android:src="@drawable/ic_settings_gear" />
-
-        <ImageView
             android:id="@+id/btn_kb_translate"
             android:layout_width="34dp"
             android:layout_height="34dp"
-            android:layout_marginStart="6dp"
             android:clickable="true"
             android:contentDescription="Translate"
             android:focusable="true"
             android:padding="7dp"
             android:src="@drawable/ic_globe" />
-
-        <ImageView
-            android:id="@+id/btn_kb_vault"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="6dp"
-            android:clickable="true"
-            android:contentDescription="Passwords"
-            android:focusable="true"
-            android:padding="7dp"
-            android:src="@drawable/ic_key" />
 
         <View
             android:layout_width="0dp"

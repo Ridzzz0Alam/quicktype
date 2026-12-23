@@ -1,8 +1,9 @@
 # QuickType progress
 
-Last updated: 2026-12-21. **v1.1 released** (GitHub release `v1.1`, APK attached): German and Spanish,
+Last updated: 2026-12-23. **v1.1 released** (GitHub release `v1.1`, APK attached): German and Spanish,
 number pad, saved emails and password vault, Google Drive backup, a pulse instead of the voice beep,
-and the AI Settings redesign. Both phones have the same code as a pre-release build (it still says 1.0).
+and the AI Settings redesign. After v1.1 (2026-12-23): wide space bar,
+. and , moved to the 123 page, settings and vault buttons off the bottom bar, Password vault card in the app.
 
 ## What the keyboard does now
 
@@ -14,6 +15,8 @@ and the AI Settings redesign. Both phones have the same code as a pre-release bu
   2 minutes (never text that looks like a password or key).
 
 **Typing**
+- Letters page: no comma or period, a wide space bar. They are on the 123 page: `.` under `@`,
+  `,` under `#` (hold `.` for more marks; in Bangla mode it is `।`). Double-tap space also types ". ".
 - QWERTY keyboard with a number/symbol layer, emoji panel, clipboard history, stickers and GIFs.
 - Stickers and GIFs: a "Most used | All" switch at the top; Most used lists what you send most.
   Moving (animated WebP) stickers go to WhatsApp as real animated stickers (image/webp.wasticker).
@@ -35,11 +38,11 @@ and the AI Settings redesign. Both phones have the same code as a pre-release bu
 
 **Saved emails and password vault** (`Vault.kt`, `VaultActivity.kt`, `VaultUnlockActivity.kt`)
 - Email fields (by type, or a hint/label with "email"): the strip shows saved emails (tap fills, replacing
-  a typed start), "+ Save email" (saves what is in the box) and "Passwords". Managed in Keyboard Settings.
+  a typed start), "+ Save email" (saves what is in the box) and "Passwords". Managed in the app: home screen -> Password vault card.
 - Vault: entries in one AES-GCM file in noBackupFilesDir; the Keystore key needs a fingerprint / screen
   lock unlock (valid 5 min; not invalidated by new fingerprints; removing the screen lock destroys it).
   The keyboard keeps the list 2 min; opening the vault always asks for fingerprint / PIN (no shortcut
-  from an earlier or phone unlock), and Lock clears it. The key button in the bottom bar, or "Fill from vault" in password
+  from an earlier or phone unlock), and Lock clears it. "Passwords" in email fields, or "Fill from vault" in password
   fields, opens the list over the keys (unlock screen first if locked). VaultActivity (FLAG_SECURE,
   closes when left) adds, edits, deletes and generates passwords. Not backed up yet (Drive backup next).
 - Auto-save: email / username / password boxes are read on a background thread after each change
@@ -82,9 +85,9 @@ and the AI Settings redesign. Both phones have the same code as a pre-release bu
 **Phonetic Bangla** (`BanglaPhonetic.kt`, offline)
 - Tap the globe under the keys to switch English <-> Bangla (remembered; the globe turns orange;
   setting: Keyboard Settings -> Languages; `KeyboardLanguage` in Prefs.kt lists the languages). The space bar no longer swipes; hold
-  space a moment, then slide, to move the cursor. The bar under the keys has a settings gear and
+  space a moment, then slide, to move the cursor. The bar under the keys has
   the globe (tap: Bangla, hold: pick a Translate language) on the left, and a hide-keyboard
-  arrow (bottom right). The space bar says বাংলা and the period key types । (hold it for . ? ! ৳).
+  arrow (bottom right). The space bar says বাংলা and the period key (123 page) types । (hold it for . ? ! ৳).
 - Type Banglish on the normal keys; the word shows in Bangla script while typing (underlined
   composing text) and goes in at space or punctuation. Strip: as typed (English) | best | another.
 - Spellings come from `assets/bn_translit.txt` (Dakshina: what people really typed for each
@@ -99,8 +102,8 @@ and the AI Settings redesign. Both phones have the same code as a pre-release bu
 
 **AI** (`AiClient.kt`, your own API key, stored on the phone)
 - Toolbar: Polish, Formal, Friendly, Shorter, Fix typos, Undo, Reply, Translate, plus custom buttons.
-- Every toolbar button has an emoji; Tone check sits right after Reply. Settings is the gear
-  under the keys (the AI bar no longer has a Settings item).
+- Every toolbar button has an emoji; Tone check sits right after Reply. Hold Ask for
+  settings (no Settings item in the AI bar and no gear under the keys).
 - Providers: Ollama Cloud (default), Anthropic, Gemini, GPT, OpenRouter, OpenCode.
 - Replies stream into the review panel as they arrive.
 - Translate can use its own provider, model and key.
@@ -130,6 +133,8 @@ and the AI Settings redesign. Both phones have the same code as a pre-release bu
   "persona · provider" when a persona is set. It changes when you change them.
 - AI Settings sheet (redesigned 2026-12-21): Provider, Model, API key and Test connection, then
   Translate, Writing style and Behavior. Everything saves at once; there is no Save button.
+- Password vault card (2026-12-23): a sheet with the vault, "Offer to save passwords", saved emails
+  and "Auto-save emails" (moved out of Keyboard Settings).
 - Sticker card with a Manage sheet; import images or a whole folder.
 
 ## Current setup on the phones
@@ -149,7 +154,7 @@ and the AI Settings redesign. Both phones have the same code as a pre-release bu
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
-8b. Both phones have 5b961f6 (installed 2026-12-21). Still to try
+8b. The OnePlus has the 2026-12-23 build; the S23 still has 5b961f6 and needs it. Still to try
     on the S23: reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
 8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
 8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.
@@ -177,10 +182,9 @@ and the AI Settings redesign. Both phones have the same code as a pre-release bu
 9d. Automatic Google Drive sync (OAuth + drive.appdata) only if manual Back up turns out to be a hassle.
 10. Phonetic Bangla: tested in the try box on the OnePlus (typing, ।, backspace,
     suggestions, next words, switching back). Not yet tried in chat apps or on the S23.
-11. Bottom bar: settings gear + Translate globe (tap: languages, hold: voice
-    translate) bottom left, hide-keyboard arrow
-    bottom right, comma key back in row 4. Language is switched by swiping the space bar.
-    Installed but not looked at on screen yet.
+11. 2026-12-23 layout: checked in the try box on the OnePlus. Not tried: holding `.` on the 123 page,
+    `।` in Bangla mode, opening the vault from the new card (fingerprint). README screenshots may
+    still show the old bottom row and bar.
 
 ## Feature ideas (2026-12-18; 9-11 done in v1.0)
 

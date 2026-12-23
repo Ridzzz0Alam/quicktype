@@ -117,8 +117,8 @@ Highlights:
 - **Fast typing:** every touch goes to the nearest key, several fingers are tracked at once, and
   overlapping (rolling) taps all count.
 - Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
-- **Saved emails:** in an email box, your saved emails show above the keys; tap one to fill it. A new email you type is saved by itself when you leave the box (or tap **+ Save email**). Manage them in Keyboard Settings.
-- **Password vault:** logins encrypted on the phone (Android Keystore) and unlocked with your fingerprint or screen lock. Tap the key under the keys (or **Fill from vault** in a password box), then tap Username or Password to type it. Never copied, sent to the AI or learned. Manage it in Keyboard Settings -> Password vault.
+- **Saved emails:** in an email box, your saved emails show above the keys; tap one to fill it. A new email you type is saved by itself when you leave the box (or tap **+ Save email**). Manage them in the app under **Password vault**.
+- **Password vault:** logins encrypted on the phone (Android Keystore) and unlocked with your fingerprint or screen lock. Tap **Passwords** in an email box or **Fill from vault** in a password box, then tap Username or Password to type it. Never copied, sent to the AI or learned. Manage it in the app under **Password vault**.
 - **Save login?** After you type a password in an app or web page, a card above the keys offers to save the login (or update it if the password changed). **Never** stops asking for that app. On sign-up pages, **Strong password** types a strong random password for you.
 - **Backup to Google Drive:** Keyboard Settings -> Backup. **Back up** makes one file (stickers, GIFs, saved emails, shortcuts, My dictionary and, locked with a passphrase you choose, your vault) and Android's save screen lets you put it on Google Drive. **Restore** adds it back on any phone; nothing already there is removed. API keys and clipboard history are never in it.
 - **Number pad:** opens by itself in number and phone fields. Hold `123` to open it anywhere; `ABC` goes back.
@@ -199,8 +199,8 @@ The QuickType app walks you through it:
 5. Optionally describe yourself under **About you**. Everything saves as you change it.
 6. Try it in the **Try your keyboard** box.
 
-Under the keys, the **gear** opens settings, the **globe** translates (hold it for voice translate)
-and the **arrow** hides the keyboard.
+Under the keys, the **globe** switches language (hold it for the Translate languages) and the **arrow**
+hides the keyboard. Hold **Ask** to open the settings.
 
 ## Privacy and cost
 
