@@ -22,8 +22,16 @@ Bangla on the normal keys. It works in any app.
 
 ---
 
+## Demo
+
+<a href="docs/demo/quicktype-demo.mp4"><img src="docs/demo/quicktype-demo.gif" alt="QuickType demo: Polish, Tone check, reply ideas, and typing in Bangla, German and Spanish" width="100%" /></a>
+
+**[Watch the full demo (1:36)](docs/demo/quicktype-demo.mp4)**: the main features, recorded on a real phone. Typing and
+waiting times are shortened, and there is no sound.
+
 ## Contents
 
+- [Demo](#demo)
 - [Overview](#overview)
 - [Features](#features)
 - [Screenshots](#screenshots)
