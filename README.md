@@ -24,10 +24,12 @@ Bangla on the normal keys. It works in any app.
 
 ## Demo
 
-<a href="docs/demo/quicktype-demo.mp4"><img src="docs/demo/quicktype-demo.gif" alt="QuickType demo: Polish, Tone check, reply ideas, and typing in Bangla, German and Spanish" width="100%" /></a>
+<img src="docs/demo/quicktype-demo.gif" alt="QuickType demo: Polish, Tone check, reply ideas, and typing in Bangla, German and Spanish" width="100%" />
 
-**[Watch the full demo (1:36)](docs/demo/quicktype-demo.mp4)**: the main features, recorded on a real phone. Typing and
-waiting times are shortened, and there is no sound.
+**Watch the full demo (1:36):** the main features, recorded on a real phone. Typing and waiting times are
+shortened, and there is no sound.
+
+https://github.com/user-attachments/assets/33bf9e86-11e3-40e1-9732-70c1ea35efcc
 
 ## Contents
 
