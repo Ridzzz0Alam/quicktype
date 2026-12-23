@@ -161,8 +161,8 @@ on the 123 page, only the globe under the keys, Password vault card in the app, 
    sticker type, so they get a still PNG. Plan: convert animated WebP to animated GIF (own encoder,
    no libraries). First log which types each app accepts (open a chat with the keyboard up).
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
-8b. The OnePlus has the 2026-12-23 build; the S23 still has 5b961f6 and needs it. Still to try
-    on the S23: reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
+8b. Both phones have v1.2 (2026-12-23). On the S23 it is installed but not opened or tried yet. Still to
+    try there: typing, reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
 8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
 8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.
 9. Stickers sometimes say "cannot share" in WhatsApp and Instagram, then work again later.
