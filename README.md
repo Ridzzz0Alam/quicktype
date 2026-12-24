@@ -278,13 +278,10 @@ closes it without changing anything.
 
 ## Install
 
-1. Download `QuickType-v1.2.apk` from the
+1. Download `QuickType-v1.3.apk` from the
    [latest release](https://github.com/Ridzzz0Alam/quicktype/releases/latest) on your phone.
 2. Open it and allow your browser or file manager to install apps when Android asks.
 3. Open **QuickType** and follow the setup steps below.
-
-This page describes the current code. Proofread, holding letters for numbers, words to start with, the `#+=`
-page and Undo delete came after v1.2 and will be in the next release; until then, build the app yourself to get them.
 
 The APK is signed with a debug key, so Play Protect may warn about an unknown app. Updates install
 over the top as long as they come from this repository's releases.

@@ -1,6 +1,10 @@
 # QuickType progress
 
-Last updated: 2026-12-24 (both phones have the build with Proofread, newer than v1.2). **v1.2 released** (GitHub release `v1.2`, APK attached): wide space bar, `.` and `,`
+Last updated: 2026-12-24. **v1.3 released** (GitHub release `v1.3`, APK attached): Proofread, number holds, Undo
+delete, starter words, iPhone-style symbol pages, faster backspace, Fix typos first. The OnePlus has v1.3; the S23 has
+the same features in a build still numbered 1.2.
+
+**v1.2 released** (GitHub release `v1.2`, APK attached): wide space bar, `.` and `,`
 on the 123 page, only the globe under the keys, Password vault card in the app, and the review fixes below.
 
 **Review fixes in v1.2**
