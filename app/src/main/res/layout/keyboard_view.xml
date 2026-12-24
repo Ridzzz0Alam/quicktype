@@ -401,25 +401,28 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Bottom bar (12dp gap above it so space-row taps do not hit it): the language / Translate globe on the left, hide the keyboard on the right -->
+    <!-- Bottom bar (2dp gap, plus the key margin, above it so space-row taps do not hit it): the language / Translate globe on the left, hide the keyboard on the right -->
     <LinearLayout
         android:id="@+id/bottom_bar"
         android:layout_width="match_parent"
-        android:layout_height="34dp"
-        android:layout_marginTop="12dp"
+        android:layout_height="36dp"
+        android:layout_marginTop="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp">
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp">
 
         <ImageView
             android:id="@+id/btn_kb_translate"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="44dp"
+            android:layout_height="36dp"
             android:clickable="true"
             android:contentDescription="Translate"
             android:focusable="true"
-            android:padding="7dp"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp"
             android:src="@drawable/ic_globe" />
 
         <View
@@ -429,12 +432,15 @@
 
         <ImageView
             android:id="@+id/btn_hide_keyboard"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="44dp"
+            android:layout_height="36dp"
             android:clickable="true"
             android:contentDescription="Hide keyboard"
             android:focusable="true"
-            android:padding="7dp"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp"
             android:src="@drawable/ic_chevron_down" />
     </LinearLayout>
 </LinearLayout>

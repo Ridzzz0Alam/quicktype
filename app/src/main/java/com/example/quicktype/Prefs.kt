@@ -282,7 +282,27 @@ object Prefs {
     fun clearLearnedWords(ctx: Context) {
         sp(ctx).edit().remove(KEY_LEARNED).apply()
         counts(ctx).edit().clear().apply()
+        starters(ctx).edit().clear().apply()
     }
+
+    /** How often each word was the first one in a text box ("en:hello" -> 4), in its own small file. */
+    private fun starters(ctx: Context) = ctx.getSharedPreferences("quicktype_starters", Context.MODE_PRIVATE)
+
+    fun countStarter(ctx: Context, language: String, word: String) {
+        val key = "$language:${word.lowercase()}"
+        val s = starters(ctx)
+        val edit = s.edit()
+        val all = s.all
+        if (key !in all && all.size >= 200) all.forEach { (k, v) -> if ((v as? Int ?: 0) <= 1) edit.remove(k) }
+        edit.putInt(key, s.getInt(key, 0) + 1).apply()
+    }
+
+    /** The user's most used first words in [language], used at least twice, best first. */
+    fun starterWords(ctx: Context, language: String): List<String> =
+        starters(ctx).all.entries
+            .filter { it.key.startsWith("$language:") && (it.value as? Int ?: 0) >= 2 }
+            .sortedWith(compareByDescending<Map.Entry<String, Any?>> { it.value as Int }.thenBy { it.key })
+            .take(3).map { it.key.substringAfter(':') }
 
     /** How often each unknown word was typed, kept in its own small file. */
     private fun counts(ctx: Context) = ctx.getSharedPreferences(COUNTS_FILE, Context.MODE_PRIVATE)

@@ -44,6 +44,8 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
         /** Type text (an emoji or a clipboard item) into the app. */
         fun typeText(text: String)
         fun backspace()
+        /** Deletes the last word (backspace held down for a while). */
+        fun backspaceWord()
         /** Back to the letter keys. */
         fun closePanel()
         /** Write an AI reply to this copied message. */
@@ -65,13 +67,8 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
     private val bottomBar = LinearLayout(context)
     private val main = Handler(Looper.getMainLooper())
 
-    // Hold-to-repeat backspace in the bottom bar
-    private val repeatBackspace = object : Runnable {
-        override fun run() {
-            host.backspace()
-            main.postDelayed(this, REPEAT_INTERVAL_MS)
-        }
-    }
+    // Backspace in the bottom bar, held down
+    private val holdDelete = HoldToDelete(main, { host.backspace() }, { host.backspaceWord() })
 
     // Sticker thumbnails: decoded off the main thread, kept in a small cache.
     private val loader = Executors.newSingleThreadExecutor()
@@ -118,7 +115,7 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
     }
 
     private fun stopBackspaceRepeat() {
-        main.removeCallbacks(repeatBackspace)
+        holdDelete.stop()
     }
 
     // ---------------------------------------------------------------- bottom bar
@@ -161,9 +158,7 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
                     MotionEvent.ACTION_DOWN -> {
                         v.isPressed = true
                         host.tapFeedback(v)
-                        host.backspace()
-                        stopBackspaceRepeat()
-                        main.postDelayed(repeatBackspace, REPEAT_DELAY_MS)
+                        holdDelete.start()
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -588,7 +583,5 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val REPEAT_DELAY_MS = 400L
-        const val REPEAT_INTERVAL_MS = 50L
     }
 }

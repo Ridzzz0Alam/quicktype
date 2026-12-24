@@ -1288,7 +1288,7 @@ class SettingsActivity : Activity() {
         typingCard.addView(divider())
         typingCard.addView(typingRow(
             R.drawable.ic_suggestions, "Next-word suggestions",
-            mutedText("Predict next word"),
+            mutedText("Predict the next word, and offer first words in an empty box"),
             styledSwitch(p, Prefs.nextWordSuggestions(this)) { Prefs.setNextWordSuggestions(this, it) },
         ))
         typingCard.addView(divider())

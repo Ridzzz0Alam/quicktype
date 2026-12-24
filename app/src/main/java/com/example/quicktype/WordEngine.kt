@@ -182,6 +182,12 @@ class WordEngine(context: Context, private val language: String = "en") {
         return en.indexOf(key) >= 0 || bn.indexOf(key) >= 0 || learned.contains(key)
     }
 
+    /** [word] with its usual capitals ("i" -> "I", "monday" -> "Monday"). */
+    fun properForm(word: String): String {
+        val i = en.indexOf(word.lowercase())
+        return if (i >= 0) en.formAt(i) else word
+    }
+
     /** True if [word] is more likely Banglish than English ("ami", "kemon", "valo"; not "to"). */
     fun isBanglish(word: String): Boolean {
         val key = word.lowercase()

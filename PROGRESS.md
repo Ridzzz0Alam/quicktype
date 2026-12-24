@@ -18,12 +18,18 @@ on the 123 page, only the globe under the keys, Password vault card in the app, 
 - Row 1: ✨ Ask (type a request to the AI; long-press opens settings), the AI buttons, the mic.
 - Row 2: word suggestions and next-word guesses, plus short status messages that clear by
   themselves. Empty while an AI review card is open, so a tap can't change the text under it.
+- An empty text box shows three words to start with: the ones the owner starts with most (from the second
+  use, real words only, kept on the phone, cleared by "Forget all"), filled up with common ones. Same
+  setting as next-word suggestions.
+- Holding backspace deletes 20 letters one by one, then whole words (`HoldToDelete.kt`, also in the emoji panel).
 - Undo shows only right after an AI insert. Smart paste offers text copied in the last
   2 minutes (never text that looks like a password or key).
 
 **Typing**
-- Letters page: no comma or period, a wide space bar. They are on the 123 page: `.` under `@`,
-  `,` under `#` (hold `.` for more marks; in Bangla mode it is `।`). Double-tap space also types ". ".
+- Letters page: no comma or period, a wide space bar. They are on the 123 page
+  (hold `.` for more marks; in Bangla mode it is `।`). Double-tap space also types ". ".
+- Symbols follow the iPhone (2026-12-24, after v1.2): a 123 page and a second #+= page with `_`, `=`, brackets,
+  `\`, `|`, `~`, `<`, `>`, `^`. Holding `-` also gives `_`, holding `$` gives `৳`. All keys checked on the OnePlus.
 - QWERTY keyboard with a number/symbol layer, emoji panel, clipboard history, stickers and GIFs.
 - Stickers and GIFs: a "Most used | All" switch at the top; Most used lists what you send most.
   Moving (animated WebP) stickers go to WhatsApp as real animated stickers (image/webp.wasticker).
@@ -94,7 +100,7 @@ on the 123 page, only the globe under the keys, Password vault card in the app, 
   setting: Keyboard Settings -> Languages; `KeyboardLanguage` in Prefs.kt lists the languages). The space bar no longer swipes; hold
   space a moment, then slide, to move the cursor. The bar under the keys has
   the globe (tap: Bangla, hold: pick a Translate language) on the left, and a hide-keyboard
-  arrow (bottom right). The space bar says বাংলা and the period key (123 page) types । (hold it for . ? ! ৳).
+  arrow (bottom right), both 44 x 36dp with 24dp icons since 2026-12-24. The space bar says বাংলা and the period key (123 page) types । (hold it for . ? ! ৳).
 - Type Banglish on the normal keys; the word shows in Bangla script while typing (underlined
   composing text) and goes in at space or punctuation. Strip: as typed (English) | best | another.
 - Spellings come from `assets/bn_translit.txt` (Dakshina: what people really typed for each

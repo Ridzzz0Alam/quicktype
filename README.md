@@ -120,6 +120,7 @@ Highlights:
 
 ### Typing
 - **Autocorrect** fixes typos when you press space. Backspace right after it undoes the correction.
+- **Hold backspace** to delete letter by letter, then whole words after about a second.
 - **Word suggestions** and **next-word guesses** ("how" gives to, many, much), in English and Banglish.
   Common Banglish words like ami, valo and kemon are never "corrected" into English.
 - Learns your words: a word you keep after a correction, or type five times, is never corrected
