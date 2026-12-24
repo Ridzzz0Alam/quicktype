@@ -204,7 +204,8 @@ on the 123 page, only the globe under the keys, Password vault card in the app, 
     suggestions, next words, switching back). Not yet tried in chat apps or on the S23.
 11. 2026-12-23 layout: checked in the try box on the OnePlus. Not tried: holding `.` on the 123 page,
     `।` in Bangla mode, opening the vault from the new card (fingerprint). README screenshots
-    were all retaken on 2026-12-24; the demo video and GIF still show the older layout.
+    were all retaken on 2026-12-24, and the demo video and GIF were recorded
+    again the same day.
 
 ## Feature ideas (2026-12-18; 9-11 done in v1.0)
 
