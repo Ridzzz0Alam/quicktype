@@ -1,6 +1,6 @@
 # QuickType progress
 
-Last updated: 2026-12-23. **v1.2 released** (GitHub release `v1.2`, APK attached): wide space bar, `.` and `,`
+Last updated: 2026-12-24 (both phones have the build with Proofread, newer than v1.2). **v1.2 released** (GitHub release `v1.2`, APK attached): wide space bar, `.` and `,`
 on the 123 page, only the globe under the keys, Password vault card in the app, and the review fixes below.
 
 **Review fixes in v1.2**
@@ -22,6 +22,11 @@ on the 123 page, only the globe under the keys, Password vault card in the app, 
   use, real words only, kept on the phone, cleared by "Forget all"), filled up with common ones. Same
   setting as next-word suggestions.
 - Holding backspace deletes 20 letters one by one, then whole words (`HoldToDelete.kt`, also in the emoji panel).
+  "Undo delete" shows for 6 seconds after whole words were deleted.
+- Proofread (2026-12-24, `Proofread.kt`): the AI returns the corrected text, the phone compares it word by word
+  and shows each fix in the strip (tap one, or Fix all). Typing closes the list. Tested in the try box only.
+- Backspace after an autocorrect no longer saves the typo at once: only when the word is finished as typed.
+- Touches at the screen edges can arrive late (Back swipe), so holds count from the touch's own time.
 - Undo shows only right after an AI insert. Smart paste offers text copied in the last
   2 minutes (never text that looks like a password or key).
 
@@ -169,7 +174,6 @@ on the 123 page, only the globe under the keys, Password vault card in the app, 
 8. The "Most used" sticker switch builds and is installed but was not looked at on screen yet.
 8b. Both phones have v1.2 (2026-12-23). On the S23 it is installed but not opened or tried yet. Still to
     try there: typing, reply ideas in real chat apps, and the vault / backup flows with the owner's fingerprint.
-8c. The GitHub repo description still says "Ollama Cloud or Anthropic"; update it to the six providers.
 8d. Delete the test clip "Are you free for dinner tonight" from QuickType's clipboard history on the OnePlus.
 9. Stickers sometimes say "cannot share" in WhatsApp and Instagram, then work again later.
    Probably not the files (159 of the OnePlus's 200 meet WhatsApp's sticker rules). Guesses: the
@@ -206,7 +210,8 @@ Recommended first: 8 and 3 (quick, daily use); 1 is the big project.
 **Typing**
 1. Swipe (glide) typing, using the English and Banglish word lists.
 2. Bangla digits (০১২৩) in Bangla mode, with a setting for ১২৩ or 123.
-3. Hold a top-row letter for its number (1-0), small hint in the key corner.
+3. Hold a top-row letter for its number (1-0), small hint in the key corner. BUILT (2026-12-24): number first
+   in English and Bangla, accents first in German and Spanish; off while the number row is on.
 4. Swipe left from backspace to delete whole words, with a short Undo.
 5. Cursor/selection trackpad: hold space; Shift + slide selects.
 

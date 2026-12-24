@@ -73,12 +73,14 @@ Highlights:
 ## Features
 
 ### AI toolbar
-- One row of AI buttons above the keys, each with an emoji: ✨ Polish, 🌐 Translate,
+- One row of AI buttons above the keys, each with an emoji: ✨ Polish, 🔎 Proofread, 🌐 Translate,
   🎙 Voice translate, 💬 Reply, 🎭 Tone check, then your own buttons, then 👔 Formal, 😊 Friendly,
   ✂️ Shorter, ✏️ Fix typos, 📝 Elaborate, 📃 Bullets, 🎉 Emojify and ✍️ Continue.
 - Rewrites the **selected text**, or the **whole text box** when nothing is selected.
 - The answer **streams** into a review card. You can **Insert** it, **Retry**, or close it. **Undo**
   then restores what you had.
+- **🔎 Proofread:** finds typos, grammar slips and real words that don't fit ("this is a tests") and lists
+  each fix above the keys. Tap the ones you want, or **Fix all**; **Undo** takes them back.
 - **✨ Ask:** type any request ("make this funny", "write a birthday message") and the AI follows it.
 - **Your AI buttons:** make one-tap buttons with your own instructions in the app.
 - **Match the app:** rewrites read like a chat message in WhatsApp, an email in Gmail and a crisp
@@ -119,15 +121,17 @@ Highlights:
   বাংলা, or Banglish.
 
 ### Typing
-- **Autocorrect** fixes typos when you press space. Backspace right after it undoes the correction.
-- **Hold backspace** to delete letter by letter, then whole words after about a second.
+- **Autocorrect** fixes typos when you press space. Backspace right after it undoes the correction
+  (your spelling is remembered once you finish the word).
+- **Hold backspace** to delete letter by letter, then whole words after about a second. **Undo delete**
+  shows for a few seconds after a long hold.
 - **Word suggestions** and **next-word guesses** ("how" gives to, many, much), in English and Banglish.
   Common Banglish words like ami, valo and kemon are never "corrected" into English.
 - Learns your words: a word you keep after a correction, or type five times, is never corrected
   again. **My dictionary** lets you view, add, edit or remove them.
 - **Fast typing:** every touch goes to the nearest key, several fingers are tracked at once, and
   overlapping (rolling) taps all count.
-- Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
+- Hold a top-row letter for its number (Q is 1, P is 0). Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
 - **Saved emails:** in an email box, your saved emails show above the keys; tap one to fill it. A new email you type is saved by itself when you leave the box (or tap **+ Save email**). Manage them in the app under **Password vault**.
 - **Password vault:** logins encrypted on the phone (Android Keystore) and unlocked with your fingerprint or screen lock. Tap **Passwords** in an email or username box or **Fill from vault** in a password box, or **hold the emoji key** in any box, then tap Username or Password to type it. Never copied, sent to the AI or learned. Manage it in the app under **Password vault**.
 - **Save login?** After you type a password in an app or web page, a card above the keys offers to save the login (or update it if the password changed). **Never** stops asking for that app. On sign-up pages, **Strong password** types a strong random password for you.

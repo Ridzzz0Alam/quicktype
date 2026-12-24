@@ -121,6 +121,8 @@ class KeyTouchLayout @JvmOverloads constructor(
     /** The finger held a key with [KeyAction.onHold] long enough. */
     private var holdFired = false
     private var downTime = 0L
+    /** The finger moved off the spot, so this is not a hold. */
+    private var moved = false
     private val slideHoldMs = 250L
     /** How far a flick must travel to count as a swipe. */
     private val swipeMin = 36f * resources.displayMetrics.density
@@ -175,8 +177,14 @@ class KeyTouchLayout @JvmOverloads constructor(
                 downX = ev.getX(idx)
                 downY = ev.getY(idx)
                 downTime = ev.eventTime
+                moved = false
                 slideAnchorX = downX
-                if (action.alternates != null || action.onHold != null) postDelayed(showPopupRunnable, longPressMs)
+                if (action.alternates != null || action.onHold != null) {
+                    // Near the screen edges the phone may deliver touches late (it waits for a Back
+                    // swipe), so count the hold from when the finger really landed.
+                    val late = (SystemClock.uptimeMillis() - ev.eventTime).coerceIn(0L, longPressMs)
+                    postDelayed(showPopupRunnable, longPressMs - late)
+                }
                 listener?.onKeyDown(key, action)
             }
             MotionEvent.ACTION_MOVE -> {
@@ -219,6 +227,7 @@ class KeyTouchLayout @JvmOverloads constructor(
                         }
                         if (Math.abs(x - downX) > touchSlop || Math.abs(y - downY) > touchSlop) {
                             removeCallbacks(showPopupRunnable) // moved: not a hold
+                            moved = true
                         }
                     }
                     if (action.repeats) continue // keep deleting while held
@@ -228,7 +237,10 @@ class KeyTouchLayout @JvmOverloads constructor(
                         unpressNow(current)
                         press(under, underAction)
                         pointers.put(id, under)
-                        if (id == gesturePointer) removeCallbacks(showPopupRunnable)
+                        if (id == gesturePointer) {
+                            removeCallbacks(showPopupRunnable)
+                            moved = true
+                        }
                     }
                 }
             }
@@ -236,6 +248,13 @@ class KeyTouchLayout @JvmOverloads constructor(
                 val id = ev.getPointerId(ev.actionIndex)
                 val key = pointers.get(id)
                 if (key != null) {
+                    // A full hold whose touch arrived too late to open the strip: still a hold.
+                    if (id == gesturePointer && popupKey == null && !moved && !holdFired && !sliding && !swiping &&
+                        ev.eventTime - downTime >= longPressMs
+                    ) {
+                        removeCallbacks(showPopupRunnable)
+                        showPopup()
+                    }
                     pointers.remove(id)
                     actionOf(key)?.let { finish(id, key, it) }
                 }

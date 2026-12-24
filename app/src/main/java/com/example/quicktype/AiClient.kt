@@ -228,6 +228,19 @@ object AiClient {
         return complete(if (style == RewriteStyle.TRANSLATE) req.forTranslation() else req, system, text)
     }
 
+    /** [text] with only its mistakes corrected, for [Proofread] to compare with the original. */
+    fun proofread(req: Request, text: String): String {
+        val system = "You proofread text that someone typed on their phone keyboard." +
+            " Correct only real mistakes: spelling, grammar, punctuation, and correctly spelled words that are" +
+            " wrong in the sentence (\"this is a tests\" becomes \"this is a test\")." +
+            " Change as few words as possible. Do not improve the style, rephrase, reorder, translate or answer" +
+            " the text, and leave casual wording, slang, names, links, emoji and line breaks as they are." +
+            " Keep every language and script as typed: Banglish (Bangla in English letters) stays Banglish." +
+            " If nothing is wrong, return the text unchanged." +
+            " Reply with ONLY the full text - no quotes, no notes, no explanation."
+        return complete(req, system, text)
+    }
+
     /** Says in a sentence or two how [text] is likely to come across, with one tip if needed. */
     fun toneCheck(req: Request, text: String): String {
         val system = "Someone typed this message on their phone and wants to know how it will come across" +

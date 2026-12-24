@@ -148,6 +148,22 @@ class QuickTypeKeyboardService : InputMethodService() {
             field = value
             if (!stripHasWordContent && statusMessage == null) refreshIdleStrip()
         }
+    /** Proofread fixes on offer: [span] is the text as it is now, [original] as it was before the first fix. */
+    private class Proof(var span: Span, val original: String, var fixes: List<Proofread.Fix>)
+    private var proof: Proof? = null
+
+    /** What the current backspace hold deleted so far (null: not holding), and the Undo offer after it. */
+    private var holdDeleted: StringBuilder? = null
+    private class DeleteUndo(val field: String, val text: String, val cursor: Int)
+    private var deleteUndo: DeleteUndo? = null
+    private val dropDeleteUndo = Runnable {
+        deleteUndo = null
+        if (!stripHasWordContent && statusMessage == null) refreshIdleStrip()
+    }
+
+    /** The word backspace brought back after an autocorrect: kept as typed, and learned once it's finished. */
+    private var keepWord: String? = null
+
     /** The word being typed is the first one in the box, so it counts as a starter word. */
     private var wordStartsBox = false
     /** Auto-clearing transient status shown in the suggestion strip (e.g. "Polishing…", errors). */
@@ -469,6 +485,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             lastOriginal = null
             lastResult = null
         }
+        if (proof?.span?.field != fieldKey()) proof = null
+        deleteUndo = null
         dismissAiPanel()
         hideMediaPanel()
         exitPromptMode(clear = true)
@@ -502,6 +520,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         statusSticky = false
         if (::keysContainer.isInitialized) keysContainer.cancelAll()
         boxEmpty = false
+        proof = null
+        main.removeCallbacks(dropDeleteUndo)
         resetWordTracking()
         exitPromptMode(clear = true)
         holdDelete.stop()
@@ -530,6 +550,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private val selectionCheck = Runnable {
         // In the middle of a word that we're typing, caps can't turn on: skip the blocking
         // getCursorCapsMode call. It can stall for a long time when the app is busy.
+        checkDeleteUndo()
         checkWordSync() // forgets the word if the cursor went somewhere else
         if (!(inTrackedWord() && shift == Shift.OFF)) updateAutoShift()
         checkBoxEmpty()
@@ -708,6 +729,7 @@ class QuickTypeKeyboardService : InputMethodService() {
                 RewriteStyle.REPLY -> { { replyToClipboard() } }
                 else -> { { rewrite(style) } }
             })
+            if (style == RewriteStyle.POLISH) items += Triple("🔎 Proofread", false) { startProofread() }
             // The user's buttons go right after the most used ones, where they are easy to reach.
             if (style == RewriteStyle.TRANSLATE) items += Triple("🎙 Voice translate", false) { startLive() }
             if (style == RewriteStyle.TONE) customPrompts.forEach { c -> items += Triple(c.label, false) { rewrite(null, custom = c) } }
@@ -865,7 +887,10 @@ class QuickTypeKeyboardService : InputMethodService() {
             val row = newRow()
             // A shorter middle row sits indented, as on paper keyboards; a full one (ñ, ö ä) doesn't.
             if (r == 1 && !symbols && rows[1].length < rows[0].length) row.setPadding(dp(16), 0, dp(16), 0)
-            rows[r].forEach { c -> row.addView(charKey(c, keyH)) }
+            rows[r].forEachIndexed { i, c ->
+                val digit = if (r == 0 && !symbols && !showNumberRow) "1234567890".getOrNull(i) else null
+                row.addView(charKey(c, keyH, digit = digit))
+            }
             // Eleven keys (German, Spanish): smaller gaps, so the keys themselves stay wide enough.
             if (rows[r].length > 10) {
                 for (i in 0 until row.childCount) {
@@ -1013,8 +1038,14 @@ class QuickTypeKeyboardService : InputMethodService() {
     /** Padding inside icon keys: less padding = bigger icon, following the letter size. */
     private fun iconPad(): Int = (11f * resources.displayMetrics.density / labelScale).toInt()
 
-    private fun charKey(c: Char, heightPx: Int, weight: Float = 1f): View {
-        val accents = ACCENTS[c] ?: if (symbols) SYMBOL_ALTERNATES[c] else null
+    private fun charKey(c: Char, heightPx: Int, weight: Float = 1f, digit: Char? = null): View {
+        val marks = ACCENTS[c] ?: if (symbols) SYMBOL_ALTERNATES[c] else null
+        // Hold a top-row letter for its number. German and Spanish need their accents first (é, ü).
+        val accents = when {
+            digit == null -> marks
+            lang == KeyboardLanguage.GERMAN || lang == KeyboardLanguage.SPANISH -> marks.orEmpty() + digit.toString()
+            else -> listOf(digit.toString()) + marks.orEmpty()
+        }
         val key = makeTextKey(
             charLabel(c), weight, heightPx,
             alternates = accents?.let { list ->
@@ -1025,6 +1056,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             if (c.isLetter() && banglaTyping()) typeBangla(charLabel(c)) else commit(charLabel(c))
             if (shift == Shift.ON) setShift(Shift.OFF)
         }
+        if (digit != null) key.foreground = CornerHint(digit.toString(), palette.kbMutedText, resources.displayMetrics)
         if (c.isLetter()) letterKeys += key to c
         return key
     }
@@ -1111,6 +1143,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             main,
             deleteLetter = { click(KeyKind.DELETE); backspace() },
             deleteWord = { click(KeyKind.DELETE); backspaceWord() },
+            onStart = ::holdDeleteStarted,
+            onWordsDeleted = ::holdDeleteEnded,
         )
     }
 
@@ -1369,6 +1403,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         if (selStart != selEnd) expectedCursor = -1 else noteEdit(text.length)
         ic.commitText(text, 1)
+        textEdited()
     }
 
     private fun backspace() {
@@ -1376,6 +1411,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         autoSpace = false
         bnContext = null
         if (romanBuf.isNotEmpty()) {
+            holdDeleted?.setLength(0) // the word is respelled as letters go: only what's before it can come back
             // Inside a Bangla word: take back the last English letter typed.
             romanBuf.setLength(romanBuf.length - 1)
             if (romanBuf.isEmpty()) {
@@ -1396,7 +1432,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (undo != null && currentWord.isEmpty() &&
             replaceBeforeCursor(undo.corrected + undo.separator, undo.original)
         ) {
-            learnWord(undo.original)
+            keepWord = undo.original
+            holdDeleted?.setLength(0)
             contextWord = null
             currentWord.append(undo.original)
             refreshSuggestions()
@@ -1414,6 +1451,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             if (selStart >= 0 && selStart != selEnd) {
                 resetWordTracking()
                 expectedCursor = -1
+                holdDeleted?.setLength(0)
                 ic.commitText("", 1)
                 return
             }
@@ -1422,6 +1460,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             if (inTrackedWord()) {
                 ic.deleteSurroundingText(1, 0)
                 noteEdit(-1)
+                holdDeleted?.insert(0, currentWord.last())
                 currentWord.setLength(currentWord.length - 1)
                 refreshSuggestions()
                 return
@@ -1430,6 +1469,7 @@ class QuickTypeKeyboardService : InputMethodService() {
             val before = ic.getTextBeforeCursor(16, 0)
             val n = if (before.isNullOrEmpty()) 1 else lastCharLength(before)
             deleted = before?.takeLast(n)?.toString().orEmpty()
+            holdDeleted?.insert(0, deleted)
             ic.deleteSurroundingText(n, 0)
             if (!before.isNullOrEmpty()) noteEdit(-n)
         }
@@ -1460,8 +1500,152 @@ class QuickTypeKeyboardService : InputMethodService() {
             promptBuffer.setLength(promptBuffer.length - n)
             showPromptBar()
         } else {
+            holdDeleted?.insert(0, before.substring(before.length - n))
             ic?.deleteSurroundingText(n, 0)
             noteEdit(-n)
+        }
+    }
+
+    private fun holdDeleteStarted() {
+        textEdited()
+        holdDeleted = if (promptMode || isPasswordField) null else StringBuilder()
+    }
+
+    /** Whole words went: offer to bring them back for a few seconds. */
+    private fun holdDeleteEnded() {
+        val text = holdDeleted?.toString().orEmpty()
+        holdDeleted = null
+        if (text.isBlank()) return
+        deleteUndo = DeleteUndo(fieldKey(), text, expectedCursor)
+        main.removeCallbacks(dropDeleteUndo)
+        main.postDelayed(dropDeleteUndo, DELETE_UNDO_MS)
+        if (!stripHasWordContent && statusMessage == null) refreshIdleStrip()
+    }
+
+    private fun undoDelete() {
+        val undo = deleteUndo ?: return
+        textEdited()
+        if (undo.field != fieldKey()) return
+        resetWordTracking()
+        rawCommit(undo.text)
+    }
+
+    /** The cursor was moved away from where the text was deleted: Undo would put it in the wrong place. */
+    private fun checkDeleteUndo() {
+        val undo = deleteUndo ?: return
+        if (undo.cursor < 0 || (selStart == selEnd && selEnd >= undo.cursor && expectedCursor == undo.cursor &&
+                (selEnd == undo.cursor || lastSyncedCursor != undo.cursor))
+        ) return // there, or the app is still catching up with the deletes
+        main.removeCallbacks(dropDeleteUndo)
+        dropDeleteUndo.run()
+    }
+
+    /** The user typed or deleted something: offers about the old text no longer fit. */
+    private fun textEdited() {
+        if (deleteUndo == null && proof == null) return
+        main.removeCallbacks(dropDeleteUndo)
+        deleteUndo = null
+        proof = null
+        if (!stripHasWordContent && statusMessage == null) refreshIdleStrip()
+    }
+
+    // ---------------------------------------------------------------- proofread
+
+    /** Asks the AI for a corrected text and offers each change above the keys, to tap one by one. */
+    private fun startProofread() {
+        if (busy) return
+        exitPromptMode()
+        if (isPasswordField) return setStatus("AI is off in password fields")
+        val source = selectedSpan() ?: wholeFieldSpan() ?: return setStatus("Couldn't read the text in this field")
+        if (source.text.isBlank()) return setStatus("Type something first")
+        val req = aiRequest() ?: return setStatus("Add your API key in the QuickType app first")
+        dismissAiPanel()
+        hideMediaPanel()
+        textEdited()
+        resetWordTracking()
+        val gen = ++aiGen
+        setBusy(true)
+        setStatus("Proofreading…")
+        Thread {
+            val result = runCatching { Proofread.fixes(source.text, AiClient.proofread(req, source.text)) }
+            main.post {
+                if (gen != aiGen) return@post // cancelled
+                setBusy(false)
+                result.onSuccess { fixes ->
+                    when {
+                        source.field != fieldKey() -> setStatus("You left the text field - result discarded")
+                        fixes == null -> setStatus("The AI's answer didn't fit, try again")
+                        fixes.isEmpty() -> setStatus("No mistakes found")
+                        locate(source) == null -> setStatus("The text changed, tap Proofread again")
+                        else -> {
+                            resetWordTracking()
+                            proof = Proof(source, source.text, fixes)
+                            clearStatus()
+                            refreshIdleStrip()
+                        }
+                    }
+                }.onFailure { e -> setStatus("Error: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }.start()
+    }
+
+    /** Each fix as "wrong right" (the wrong word crossed out), then Fix all and close. */
+    private fun showProofStrip(pr: Proof) {
+        val p = palette
+        fun short(s: String) = s.replace('\n', ' ').let { if (it.length > 28) it.take(27) + "…" else it }
+        val chips = mutableListOf<View>()
+        if (pr.fixes.size > 1) chips += stripChip("Fix all ${pr.fixes.size}", accent = true) { applyFixes(pr, pr.fixes) }
+        pr.fixes.forEach { fix ->
+            val old = short(fix.old)
+            chips += stripChip("", accent = false) { applyFixes(pr, listOf(fix)) }.apply {
+                text = android.text.SpannableString("$old  ${short(fix.new)}").apply {
+                    setSpan(android.text.style.StrikethroughSpan(), 0, old.length, 0)
+                    setSpan(android.text.style.ForegroundColorSpan(p.kbMutedText), 0, old.length, 0)
+                    setSpan(android.text.style.StyleSpan(Typeface.BOLD), old.length, length, 0)
+                }
+                contentDescription = "Change ${fix.old} to ${fix.new}"
+            }
+        }
+        showChipRow(chips)
+        suggestionStrip.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(p.kbMutedText)
+            contentDescription = "Close proofreading"
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = ThemePalette.softCircle(android.graphics.Color.TRANSPARENT, p.kbKeyPressed)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(4) }
+            setOnClickListener {
+                performKeyHaptic(it)
+                proof = null
+                refreshIdleStrip()
+            }
+        })
+    }
+
+    private fun applyFixes(pr: Proof, chosen: List<Proofread.Fix>) {
+        val at = locate(pr.span)
+        if (at == null) {
+            proof = null
+            return setStatus("The text changed, tap Proofread again")
+        }
+        val now = Proofread.apply(pr.span.text, chosen)
+        // Only the part that changes is replaced, so the rest of the text keeps its formatting.
+        val from = chosen.minOf { it.start }
+        val to = chosen.maxOf { it.end }
+        replaceRange(at + from, at + to, now.substring(from, to + now.length - pr.span.text.length))
+        currentInputConnection?.setSelection(at + now.length, at + now.length)
+        pr.fixes = pr.fixes.filter { it !in chosen }.map { f ->
+            f.copy(start = f.start + chosen.filter { it.start < f.start }.sumOf { it.new.length - it.old.length })
+        }
+        pr.span = Span(pr.span.field, at, now)
+        lastOriginal = pr.original
+        lastResult = pr.span
+        buildToolbar()
+        if (pr.fixes.isEmpty()) {
+            proof = null
+            setStatus("All fixed")
+        } else {
+            refreshIdleStrip()
         }
     }
 
@@ -1517,10 +1701,12 @@ class QuickTypeKeyboardService : InputMethodService() {
         val shortcut = if (wordIsShortcut) snippets[typed.lowercase()] else null
         val prev = contextWord
         val starts = wordStartsBox
+        val keep = typed.isNotEmpty() && typed == keepWord
         resetWordTracking()
+        if (keep) learnWord(typed)
         // ";mail" + space -> the saved text
         if (shortcut != null && replaceBeforeCursor(";$typed", shortcut + sep)) return
-        if (typed.isNotEmpty() && autocorrectOn && (promptMode || fieldAllowsWords)) {
+        if (typed.isNotEmpty() && !keep && autocorrectOn && (promptMode || fieldAllowsWords)) {
             val fix = (analysis ?: words?.analyze(typed, deep = false, prev = prev))?.autocorrect
             if (fix != null && fix != typed && replaceBeforeCursor(typed, fix + sep)) {
                 lastCorrection = Correction(typed, fix, sep)
@@ -1536,7 +1722,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         previousSeparator = sep
         when {
             // Typed faster than the full check: run it now and fix the word a moment later.
-            analysis == null && autocorrectOn && (promptMode || fieldAllowsWords) -> lateCorrect(typed, sep, prev)
+            analysis == null && !keep && autocorrectOn && (promptMode || fieldAllowsWords) -> lateCorrect(typed, sep, prev)
             else -> noteWordKept(typed)
         }
         wordDone(typed, sep)
@@ -1766,6 +1952,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         wordStartsBox = false
         shortcutStart = false
         lastCorrection = null
+        keepWord = null
         previousWord = null
         autoSpace = false
         lastAnalysis = null
@@ -1829,6 +2016,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         val roman = romanBuf.toString()
         bnCands = engine.candidates(roman)
         if (shownBn.isEmpty()) wordStartsBox = boxEmpty && !promptMode
+        textEdited()
         showBangla(bnCands.firstOrNull() ?: roman)
         showBanglaSlots()
         // Longer words that start this way ("bhalob" -> ভালোবাসা): slower, so in the background.
@@ -1954,9 +2142,10 @@ class QuickTypeKeyboardService : InputMethodService() {
         runCatching {
             suggestExecutor.execute {
                 if (suggestGen.get() != gen) return@execute // already typed more
-                val result = engine.analyze(typed, deep = true, prev = prev)
+                val found = engine.analyze(typed, deep = true, prev = prev)
                 main.post {
                     if (suggestGen.get() != gen) return@post
+                    val result = if (typed == keepWord) WordEngine.Result(typed, found.suggestions, null) else found
                     lastAnalysis = result
                     if (suggestionsOn) showSuggestions(result)
                 }
@@ -1980,6 +2169,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun showWordSlots(items: List<Pair<String, () -> Unit>>, highlightFirst: Boolean, highlight: String? = null) {
         if (!::suggestionStrip.isInitialized) return
         if (aiReviewOpen()) return hideSuggestions() // tapping a word would change text under the card
+        if (proof != null && !promptMode) return hideSuggestions() // the fixes stay until the user types or closes them
         if (statusMessage != null && !statusSticky) {
             main.removeCallbacks(clearStatusRunnable)
             statusMessage = null
@@ -2029,6 +2219,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun showShortcutSuggestions(typed: String, matches: List<Map.Entry<String, String>>) {
         if (!::suggestionStrip.isInitialized) return
         if (aiReviewOpen()) return hideSuggestions() // tapping a word would change text under the card
+        if (proof != null && !promptMode) return hideSuggestions() // the fixes stay until the user types or closes them
         if (statusMessage != null && !statusSticky) {
             main.removeCallbacks(clearStatusRunnable)
             statusMessage = null
@@ -2138,6 +2329,8 @@ class QuickTypeKeyboardService : InputMethodService() {
         if (stripHasWordContent) return
 
         if (!aiReviewOpen() && !promptMode) {
+            proof?.let { return showProofStrip(it) }
+            if (deleteUndo != null) return showChipRow(listOf(stripChip("Undo delete", accent = true) { undoDelete() }))
             val offer = loginOffer
             if (offer != null && SystemClock.elapsedRealtime() - offer.at >= OFFER_MS) loginOffer = null
             // In a password box (Confirm password, say) the fill / strong password chips come first;
@@ -2402,7 +2595,7 @@ class QuickTypeKeyboardService : InputMethodService() {
     private fun enter() {
         lastKeyWasSpace = false
         if (currentWord.isNotEmpty()) {
-            noteWordKept(currentWord.toString())
+            if (currentWord.toString() == keepWord) learnWord(currentWord.toString()) else noteWordKept(currentWord.toString())
             if (wordStartsBox) countStarter(currentWord.toString())
         }
         resetWordTracking() // no autocorrect on Enter: it often sends the message straight away
@@ -2574,6 +2767,8 @@ class QuickTypeKeyboardService : InputMethodService() {
             click(KeyKind.DELETE)
             this@QuickTypeKeyboardService.backspaceWord()
         }
+        override fun holdDeleteStarted() = this@QuickTypeKeyboardService.holdDeleteStarted()
+        override fun holdDeleteEnded() = this@QuickTypeKeyboardService.holdDeleteEnded()
         override fun closePanel() = hideMediaPanel()
         override fun replyTo(text: String) {
             hideMediaPanel()
@@ -4079,6 +4274,7 @@ class QuickTypeKeyboardService : InputMethodService() {
         /** Characters that end a word (and trigger autocorrect). */
         const val WORD_SEPARATORS = " .,?!;:)\"।"
         const val DOUBLE_TAP_MS = 300L
+        const val DELETE_UNDO_MS = 6_000L
         /** An unknown word typed this many times is added to the user's words. */
         const val LEARN_AFTER = 5
         private const val MAX_RECOVER_WORD = 30

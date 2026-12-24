@@ -46,6 +46,9 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
         fun backspace()
         /** Deletes the last word (backspace held down for a while). */
         fun backspaceWord()
+        /** Backspace was pressed / lifted after deleting whole words (for Undo). */
+        fun holdDeleteStarted()
+        fun holdDeleteEnded()
         /** Back to the letter keys. */
         fun closePanel()
         /** Write an AI reply to this copied message. */
@@ -68,7 +71,9 @@ class MediaPanel(context: Context, private val host: Host) : LinearLayout(contex
     private val main = Handler(Looper.getMainLooper())
 
     // Backspace in the bottom bar, held down
-    private val holdDelete = HoldToDelete(main, { host.backspace() }, { host.backspaceWord() })
+    private val holdDelete = HoldToDelete(
+        main, { host.backspace() }, { host.backspaceWord() }, { host.holdDeleteStarted() }, { host.holdDeleteEnded() },
+    )
 
     // Sticker thumbnails: decoded off the main thread, kept in a small cache.
     private val loader = Executors.newSingleThreadExecutor()

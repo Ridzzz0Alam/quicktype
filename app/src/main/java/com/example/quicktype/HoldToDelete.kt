@@ -10,8 +10,13 @@ class HoldToDelete(
     private val handler: Handler,
     private val deleteLetter: () -> Unit,
     private val deleteWord: () -> Unit,
+    /** Called on press, before anything is deleted. */
+    private val onStart: () -> Unit = {},
+    /** Called when the finger lifts after whole words were deleted. */
+    private val onWordsDeleted: () -> Unit = {},
 ) {
     private var letters = 0
+    private var wordsDeleted = false
 
     private val step = object : Runnable {
         override fun run() {
@@ -20,6 +25,7 @@ class HoldToDelete(
                 deleteLetter()
                 handler.postDelayed(this, if (letters < LETTERS) LETTER_MS else WORD_MS)
             } else {
+                wordsDeleted = true
                 deleteWord()
                 handler.postDelayed(this, WORD_MS)
             }
@@ -29,11 +35,17 @@ class HoldToDelete(
     fun start() {
         stop()
         letters = 0
+        onStart()
         deleteLetter()
         handler.postDelayed(step, DELAY_MS)
     }
 
-    fun stop() = handler.removeCallbacks(step)
+    fun stop() {
+        handler.removeCallbacks(step)
+        if (!wordsDeleted) return
+        wordsDeleted = false
+        onWordsDeleted()
+    }
 
     companion object {
         private const val DELAY_MS = 400L
