@@ -14,7 +14,7 @@ Bangla on the normal keys. It works in any app.
 ![AI](https://img.shields.io/badge/AI-Ollama%20%C2%B7%20Claude%20%C2%B7%20Gemini%20%C2%B7%20GPT-FF7A2F)
 ![Release](https://img.shields.io/github/v/release/Ridzzz0Alam/quicktype?color=FF7A2F)
 
-<img src="docs/screenshots/banner.png" alt="QuickType: Polish, Tone check, reply ideas and phonetic Bangla" width="100%" />
+<img src="docs/screenshots/banner.png" alt="QuickType: Polish, Proofread, reply ideas and phonetic Bangla" width="100%" />
 
 **[Download the latest APK](https://github.com/Ridzzz0Alam/quicktype/releases/latest)**
 
@@ -36,6 +36,7 @@ https://github.com/user-attachments/assets/33bf9e86-11e3-40e1-9732-70c1ea35efcc
 - [Demo](#demo)
 - [Overview](#overview)
 - [Features](#features)
+- [What every button does](#what-every-button-does)
 - [Screenshots](#screenshots)
 - [Install](#install)
 - [Set up on the phone](#set-up-on-the-phone)
@@ -57,7 +58,7 @@ key, and only when you tap an AI button.
 
 Highlights:
 
-- **AI toolbar:** Polish, Translate, Reply, Tone check, Formal, Friendly, Shorter, Fix typos,
+- **AI toolbar:** Fix typos, Polish, Proofread, Translate, Reply, Tone check, Formal, Friendly, Shorter,
   Elaborate, Bullets, Emojify, Continue, plus your own buttons. Every result opens in a review card
   first, and Undo puts your original text back.
 - **Reply ideas:** copy a message, tap **Ideas**, and pick one of three short replies.
@@ -73,9 +74,9 @@ Highlights:
 ## Features
 
 ### AI toolbar
-- One row of AI buttons above the keys, each with an emoji: ✨ Polish, 🔎 Proofread, 🌐 Translate,
+- One row of AI buttons above the keys, each with an emoji: ✏️ Fix typos, ✨ Polish, 🔎 Proofread, 🌐 Translate,
   🎙 Voice translate, 💬 Reply, 🎭 Tone check, then your own buttons, then 👔 Formal, 😊 Friendly,
-  ✂️ Shorter, ✏️ Fix typos, 📝 Elaborate, 📃 Bullets, 🎉 Emojify and ✍️ Continue.
+  ✂️ Shorter, 📝 Elaborate, 📃 Bullets, 🎉 Emojify and ✍️ Continue.
 - Rewrites the **selected text**, or the **whole text box** when nothing is selected.
 - The answer **streams** into a review card. You can **Insert** it, **Retry**, or close it. **Undo**
   then restores what you had.
@@ -103,7 +104,7 @@ Highlights:
   card, and 🔊 reads it aloud.
 - Translate can use **its own provider, model and key**, for example Gemini for translation and
   Ollama for everything else.
-- **Voice translate** (hold the globe, or tap 🎙): speak, then get the translation. Gemini, GPT and
+- **Voice translate** (tap 🎙): speak, then get the translation. Gemini, GPT and
   OpenRouter receive the audio directly; the other providers use the phone's speech recognition first.
 - **Voice typing** with an animated listening orb. **Smart voice cleanup** removes "um", adds
   punctuation and applies "Tuesday, no wait, Wednesday".
@@ -131,6 +132,9 @@ Highlights:
   again. **My dictionary** lets you view, add, edit or remove them.
 - **Fast typing:** every touch goes to the nearest key, several fingers are tracked at once, and
   overlapping (rolling) taps all count.
+- **Words to start with:** an empty text box offers three first words. It learns the ones you start with
+  most, and the counts stay on the phone.
+- **Symbols:** the `123` page and a second `#+=` page follow the iPhone layout, with `_ = [ ] { } < > \ | ~ ^`.
 - Hold a top-row letter for its number (Q is 1, P is 0). Hold a letter for accents (é, ö, ő ...). Hold space, then slide, to move the cursor.
 - **Saved emails:** in an email box, your saved emails show above the keys; tap one to fill it. A new email you type is saved by itself when you leave the box (or tap **+ Save email**). Manage them in the app under **Password vault**.
 - **Password vault:** logins encrypted on the phone (Android Keystore) and unlocked with your fingerprint or screen lock. Tap **Passwords** in an email or username box or **Fill from vault** in a password box, or **hold the emoji key** in any box, then tap Username or Password to type it. Never copied, sent to the AI or learned. Manage it in the app under **Password vault**.
@@ -155,27 +159,116 @@ Highlights:
 - Seven **key sounds** (Classic, iPhone, Soft, Mechanical, Clicky, Razer, Silent), all synthesised in
   code, with a volume slider. Optional haptic feedback with adjustable strength.
 
+## What every button does
+
+A plain guide to each button, key and setting. The AI buttons work on the text you **selected**, or on the
+**whole text box** if nothing is selected, and **Undo** brings your own words back.
+
+### AI buttons (the row at the top)
+
+Slide the row sideways to see them all.
+
+| Button | What it does | Example |
+|---|---|---|
+| ✨ **Ask** | You type what you want, and the AI does it. Hold it to open the settings. | "make this funny" |
+| ✏️ **Fix typos** | Corrects spelling, grammar and punctuation, and changes nothing else. | "i has a meeting" becomes "I have a meeting" |
+| ✨ **Polish** | Makes your text clearer and smoother in the same tone. | "can u send report" becomes "Can you send me the report?" |
+| 🔎 **Proofread** | Lists each mistake above the keys. You choose which ones to fix, or tap **Fix all**. | ~~tests~~ **test** |
+| 🌐 **Translate** | Translates your text. Pick a language, and change it on the result. | "How are you?" becomes "Hogy vagy?" |
+| 🎙 **Voice translate** | You speak in any language and get the translation as text. | Speak Bangla, get English |
+| 💬 **Reply** | Writes a reply to the message you copied last. If you've started a draft, it builds on it. | Copy a message, then tap Reply |
+| 🎭 **Tone check** | Tells you how your message sounds before you send it. **Soften** makes it gentler. | "Sounds blunt" |
+| 👔 **Formal** | Makes it professional and polite. | For an email to your boss |
+| 😊 **Friendly** | Makes it warm and casual. | For a message to a friend |
+| ✂️ **Shorter** | Says the same in fewer words. | A long paragraph becomes a line or two |
+| 📝 **Elaborate** | Expands short text into fuller sentences, without inventing facts. | A quick note becomes a proper message |
+| 📃 **Bullets** | Turns your text into a short bullet list. | Meeting notes become a list |
+| 🎉 **Emojify** | Keeps your words and adds a few fitting emoji. | "Happy birthday" becomes "Happy birthday 🎂🎉" |
+| ✍️ **Continue** | Keeps your text and writes the next sentence or two for you. | When you don't know how to go on |
+| **Your own buttons** | Buttons you make in **AI Settings**, each with your own instruction. | "Make it sound like a pirate" |
+| ✋ **One-hand** | Not AI: moves the keys to one side, so your thumb reaches them all. The buttons beside the keys switch side or go back to full width. | Typing with one hand |
+| **Undo** | Shows after an AI change and puts your original text back. | |
+| 🎤 **Mic** (right) | Types what you say. | |
+
+After most buttons, a card shows the result first: **Insert** uses it, **Retry** asks again, and the cross
+closes it without changing anything.
+
+### The row above the keys
+
+| You see | What it does |
+|---|---|
+| Three words | Suggestions for the word you're typing, or for the next one. Tap to use it. Orange means space will put it in. |
+| 📋 Copied text | Text you just copied. Tap to paste it, **Ideas** for three short replies, or **✨ Reply** for a full one. |
+| Crossed-out words | Proofread fixes. Tap one to accept it. |
+| **Undo delete** | Brings back what you removed by holding backspace. Shows for 6 seconds. |
+| **Passwords**, saved emails | Shown in login and email boxes. Tap to fill them in. |
+
+### Keys and gestures
+
+| Do this | And you get |
+|---|---|
+| Hold a top-row letter | Its number: Q is 1, W is 2, up to P for 0. In German and Spanish the accents come first. |
+| Hold another letter | Accents, such as é, ö or ñ |
+| Hold backspace | Letters go one by one, then whole words |
+| Backspace right after an autocorrect | Your own spelling back |
+| Hold space, then slide | Moves the cursor |
+| Tap space twice | A full stop and a space, if **Double-space period** is on |
+| Double-tap shift | Capitals stay on |
+| Tap `123`, then `#+=` | Numbers and symbols, then more symbols |
+| Hold `123` | A big number pad |
+| Hold a symbol | More like it: `-` gives `_`, `$` gives ৳ € £ |
+| Tap the smiley | Emoji, clipboard, stickers and GIFs |
+| Hold the smiley | Your saved passwords, in any box |
+| Tap the globe | Your next language |
+| Hold the globe | The Translate languages |
+| Tap the down arrow | Hides the keyboard |
+| Type `;` and a shortcut, then space | Your saved text, for example `;mail` for your email address |
+
+### Settings
+
+| Setting | What it does |
+|---|---|
+| **Show number row** | Keeps 1 to 0 above the letters all the time |
+| **Autocorrect** | Fixes typos when you press space |
+| **Word suggestions** / **Next-word suggestions** | Turn the suggested words above the keys on or off |
+| **My dictionary** | Your own words, which are never corrected |
+| **Clipboard history** | Remembers your last 25 copied texts, only on the phone |
+| **Languages** | Choose which languages the globe goes through |
+| **Text shortcuts** | Short codes that turn into longer text |
+| **Keyboard height**, **Key letter size**, **Key press pop-up** | How big the keys and letters are, and the bubble when you press one |
+| **Sound**, **Haptic feedback**, **Key style** | How the keys sound, feel and look |
+| **Backup** | Saves your stickers, words, shortcuts and passwords to one file, to restore on another phone |
+| **Provider**, **Model**, **API key** | Which AI does the work. Translate can use a different one. |
+| **About you** | A short description of you, so the AI writes in your style |
+| **Smart voice cleanup** | Removes "um" and adds punctuation to what you say |
+| **Match the app** | Makes AI text fit the app: casual in WhatsApp, proper in Gmail |
+| **Bangla output** | Whether the AI writes Bangla in বাংলা, in Banglish, or the way you typed it |
+
 ## Screenshots
 
 > Taken on a OnePlus 7 (Android 12) in QuickType's own "Try your keyboard" box, with sample text.
 
 ### The keyboard
 
-| Typing and suggestions | ✨ Polish | 🎭 Tone check | Soften |
+| Typing and suggestions | Symbols | ✏️ Fix typos | ✨ Polish |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/typing.png" width="200" /> | <img src="docs/screenshots/polish.png" width="200" /> | <img src="docs/screenshots/tone-check.png" width="200" /> | <img src="docs/screenshots/soften.png" width="200" /> |
+| <img src="docs/screenshots/typing.png" width="200" /> | <img src="docs/screenshots/symbols.png" width="200" /> | <img src="docs/screenshots/fix-typos.png" width="200" /> | <img src="docs/screenshots/polish.png" width="200" /> |
 
-| Copied message | Reply ideas | Phonetic Bangla | Emoji |
+| 🔎 Proofread | 🎭 Tone check | Soften | Voice typing |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/copied-message.png" width="200" /> | <img src="docs/screenshots/reply-ideas.png" width="200" /> | <img src="docs/screenshots/bangla.png" width="200" /> | <img src="docs/screenshots/emoji.png" width="200" /> |
+| <img src="docs/screenshots/proofread.png" width="200" /> | <img src="docs/screenshots/tone-check.png" width="200" /> | <img src="docs/screenshots/soften.png" width="200" /> | <img src="docs/screenshots/voice.png" width="200" /> |
 
-| Translate: pick a language | Translate: result | Light theme |
-|:---:|:---:|:---:|
-| <img src="docs/screenshots/translate-languages.png" width="200" /> | <img src="docs/screenshots/translate.png" width="200" /> | <img src="docs/screenshots/keyboard-light.png" width="200" /> |
+| Copied message | Reply ideas | Translate: pick a language | Translate: result |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/copied-message.png" width="200" /> | <img src="docs/screenshots/reply-ideas.png" width="200" /> | <img src="docs/screenshots/translate-languages.png" width="200" /> | <img src="docs/screenshots/translate.png" width="200" /> |
+
+| Phonetic Bangla | Emoji | One-handed | Light theme |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/bangla.png" width="200" /> | <img src="docs/screenshots/emoji.png" width="200" /> | <img src="docs/screenshots/one-handed.png" width="200" /> | <img src="docs/screenshots/keyboard-light.png" width="200" /> |
 
 ### The app
 
-| Home (dark) | Home (light) | AI provider | AI behaviour |
+| Home (dark) | Home (light) | AI Settings | AI behaviour |
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/home.png" width="200" /> | <img src="docs/screenshots/home-light.png" width="200" /> | <img src="docs/screenshots/ai-provider.png" width="200" /> | <img src="docs/screenshots/ai-behavior.png" width="200" /> |
 
@@ -189,6 +282,9 @@ Highlights:
    [latest release](https://github.com/Ridzzz0Alam/quicktype/releases/latest) on your phone.
 2. Open it and allow your browser or file manager to install apps when Android asks.
 3. Open **QuickType** and follow the setup steps below.
+
+This page describes the current code. Proofread, holding letters for numbers, words to start with, the `#+=`
+page and Undo delete came after v1.2 and will be in the next release; until then, build the app yourself to get them.
 
 The APK is signed with a debug key, so Play Protect may warn about an unknown app. Updates install
 over the top as long as they come from this repository's releases.
@@ -335,6 +431,7 @@ diagram.
 | File (`app/src/main/java/com/example/quicktype/`) | What it does |
 |---|---|
 | `QuickTypeKeyboardService.kt` | The keyboard: keys, AI bar, suggestion row, review card, voice, login chips |
+| `HoldToDelete.kt`, `Proofread.kt`, `CornerHint.kt` | Holding backspace, comparing text for Proofread, the small numbers on keys |
 | `KeyTouchLayout.kt` | Touch handling: nearest key, multi-touch, rolling taps, hold and slide |
 | `WordEngine.kt` | Offline autocorrect, suggestions and next-word guesses |
 | `BanglaPhonetic.kt` | Banglish to Bangla script, plus spelling rules |
@@ -395,8 +492,7 @@ python3 tools/build_bangla.py DATA_DIR      # phonetic Bangla spellings and Bang
 - The APK is debug-signed and not on the Play Store.
 - API keys live on the phone; there is no server in between.
 - GPT, OpenRouter and OpenCode are supported but less tested than Ollama, Anthropic and Gemini.
-- Ideas being considered: swipe (glide) typing, Bangla digits (০১২৩), long-press numbers on the top
-  row, a cursor trackpad, emoji and sticker search in Banglish, and a floating keyboard.
+- Ideas being considered: swipe (glide) typing, Bangla digits (০১২৩), a cursor trackpad, emoji and sticker search in Banglish, and a floating keyboard.
 
 ## Author
 

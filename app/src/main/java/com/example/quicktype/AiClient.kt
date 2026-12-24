@@ -11,6 +11,7 @@ import java.net.URLEncoder
 
 /** The rewrite buttons shown on the keyboard toolbar. Add your own here. */
 enum class RewriteStyle(val label: String, val instruction: String) {
+    FIX("✏️ Fix typos", "Only fix spelling, grammar and punctuation. Change nothing else."),
     POLISH("✨ Polish", "Improve clarity, grammar and flow while keeping the original tone."),
     TRANSLATE("🌐 Translate", ""), // instruction built from the chosen language in AiClient.rewrite
     REPLY("💬 Reply", ""), // writes a reply to a copied message: AiClient.reply
@@ -18,7 +19,6 @@ enum class RewriteStyle(val label: String, val instruction: String) {
     FORMAL("👔 Formal", "Make it professional, clear and polite."),
     FRIENDLY("😊 Friendly", "Make it warm, casual and friendly."),
     SHORTER("✂️ Shorter", "Make it as concise as possible without losing meaning."),
-    FIX("✏️ Fix typos", "Only fix spelling, grammar and punctuation. Change nothing else."),
     ELABORATE("📝 Elaborate", "Expand it into fuller, natural sentences: add helpful detail, but no new facts."),
     BULLETS("📃 Bullets", "Turn it into a clean, short bullet list (one point per line, starting with \"• \")."),
     EMOJIFY("🎉 Emojify", "Keep the words, and add a few fitting emoji where they feel natural."),

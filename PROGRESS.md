@@ -195,13 +195,12 @@ on the 123 page, only the globe under the keys, Password vault card in the app, 
     may also silence the ringtone for a second or so when dictation starts or stops.
 9f. AI Settings redesign: checked on the OnePlus (model lists, Test connection, closing while
     loading). Not tried: changing the provider or key during a test, and the sheet on the S23.
-    README screenshots of the old AI screen may need retaking.
 9d. Automatic Google Drive sync (OAuth + drive.appdata) only if manual Back up turns out to be a hassle.
 10. Phonetic Bangla: tested in the try box on the OnePlus (typing, ।, backspace,
     suggestions, next words, switching back). Not yet tried in chat apps or on the S23.
 11. 2026-12-23 layout: checked in the try box on the OnePlus. Not tried: holding `.` on the 123 page,
-    `।` in Bangla mode, opening the vault from the new card (fingerprint). README screenshots may
-    still show the old bottom row and bar.
+    `।` in Bangla mode, opening the vault from the new card (fingerprint). README screenshots
+    were all retaken on 2026-12-24; the demo video and GIF still show the older layout.
 
 ## Feature ideas (2026-12-18; 9-11 done in v1.0)
 
