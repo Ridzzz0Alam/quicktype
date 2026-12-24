@@ -26,10 +26,10 @@ Bangla on the normal keys. It works in any app.
 
 <img src="docs/demo/quicktype-demo.gif" alt="QuickType demo: Polish, Proofread, reply ideas, numbers and symbols, and typing in Bangla, German and Spanish" width="100%" />
 
-**Watch the full demo (1:36):** the main features, recorded on a real phone. Typing and waiting times are
+**Watch the full demo (2:08):** the main features, recorded on a real phone. Typing and waiting times are
 shortened, and there is no sound.
 
-https://github.com/user-attachments/assets/33bf9e86-11e3-40e1-9732-70c1ea35efcc
+https://github.com/user-attachments/assets/a66df11c-09ba-429d-baa2-457f8bb2d223
 
 ## Contents
 
